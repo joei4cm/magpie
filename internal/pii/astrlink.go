@@ -172,6 +172,10 @@ var guardBackend = &backend{
 	classify: guardClassify,
 	heldBack: guardHeldBack,
 	chunk:    guardChunk,
+	// as many chunks at once as there are cores to read them on: one at
+	// a time leaves them idle while a chunk's spans are decoded, and a
+	// long history then runs out the default's wait (#7427)
+	batch: guard.Cores(),
 }
 
 // guardClassify is what the model finds in texts, loaded if it isn't.
@@ -195,6 +199,14 @@ func guardClassify(texts []string) ([][]redact.Found, error) {
 	return out, err
 }
 
+// guardClassifyTurn is what the model finds in texts, each read at once:
+// they are independent passes with nothing shared between them, so the
+// texts one call is given are read beside each other, on the cores every
+// call shares (guard.Cores). A chunk at a time left those cores idle
+// while a chunk's spans were decoded, and a long history ran out the
+// default's wait before it was read (#7427). A panic in one of them is
+// this call's error, as classifySafely takes one raised here: it wouldn't
+// reach that recover from a goroutine of its own.
 func guardClassifyTurn(texts []string) ([][]redact.Found, error) {
 	gsrv.mu.Lock()
 	m, gen := gsrv.m, gsrv.gen
@@ -206,13 +218,35 @@ func guardClassifyTurn(texts []string) ([][]redact.Found, error) {
 		}
 	}
 	out := make([][]redact.Found, len(texts))
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	var raised any
 	for i, t := range texts {
-		for _, s := range m.Find(t) {
-			// the score as the cache file keeps it, so a restart doesn't
-			// move it over or under the threshold
-			out[i] = append(out[i], redact.Found{Start: s.Start, End: s.End, Label: guardLabel(s.Label),
-				Score: float64(float32(s.Score))})
-		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() {
+				if r := recover(); r != nil {
+					mu.Lock()
+					if raised == nil {
+						raised = r
+					}
+					mu.Unlock()
+				}
+			}()
+			var fs []redact.Found
+			for _, s := range m.Find(t) {
+				// the score as the cache file keeps it, so a restart doesn't
+				// move it over or under the threshold
+				fs = append(fs, redact.Found{Start: s.Start, End: s.End, Label: guardLabel(s.Label),
+					Score: float64(float32(s.Score))})
+			}
+			out[i] = fs // out[i] is this goroutine's alone
+		}()
+	}
+	wg.Wait()
+	if raised != nil {
+		panic(raised)
 	}
 	gsrv.mu.Lock()
 	if gsrv.gen == gen && gsrv.m != nil { // not stopped meanwhile

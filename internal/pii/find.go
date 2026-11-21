@@ -60,6 +60,14 @@ type backend struct {
 	// leaves the model finishing the chunk it is on, so a model that reads
 	// on the CPU has short ones.
 	chunk int
+	// batch is how many chunks one classify call may take after the
+	// request's first, which is always alone: 1 where 0. A model that
+	// reads several at once (guardClassifyTurn) keeps the cores it has
+	// busy, where one chunk at a time leaves them idle while its spans
+	// are decoded (#7427). The turn is still given up and taken again
+	// before each batch, so a request waiting with less to read goes
+	// first.
+	batch int
 	// sent are the texts and pieces a request went without the model's
 	// reading (by hash): what a request sent unread before.
 	sent sentSet
@@ -258,7 +266,14 @@ func (b *backend) find(ctx context.Context, texts []string) ([][]redact.Found, e
 				}
 				units = keep
 			}
-			chunks, parts, wait, release := b.reading.claim(units, b.size())
+			// the first chunk alone: a request that has just taken the
+			// turn gives way at once. After it, several at once when the
+			// model reads them that way (#7427)
+			want := 1
+			if c > 0 {
+				want = max(1, b.batch)
+			}
+			chunks, parts, wait, release := b.reading.claim(units, b.size(), want)
 			if len(chunks) == 0 && wait != nil {
 				// another request reads what is left: what it finds
 				// comes through the cache
@@ -275,20 +290,27 @@ func (b *backend) find(ctx context.Context, texts []string) ([][]redact.Found, e
 				answer(result{nil, fmt.Errorf("the local masking model has no text to read for %d texts", len(miss))})
 				return
 			}
-			found, err := classifySafely(b.classify, chunks[:1])
+			found, err := classifySafely(b.classify, chunks)
 			if err != nil {
 				release()
 				answer(result{nil, err})
 				return
 			}
+			if len(found) != len(chunks) {
+				release()
+				answer(result{nil, fmt.Errorf("the local masking model answered %d of the %d texts it was asked", len(found), len(chunks))})
+				return
+			}
 			b.cache.mu.Lock()
-			for _, p := range parts[0] {
-				k := sha256.Sum256([]byte(p.s))
-				if backlog[k] {
-					read += len(p.s)
+			for i, ps := range parts {
+				for _, p := range ps {
+					k := sha256.Sum256([]byte(p.s))
+					if backlog[k] {
+						read += len(p.s)
+					}
+					got[k] = spread(p.s, within(found[i], p.at, p.at+len(p.s)))
+					b.cache.put(k, got[k])
 				}
-				got[k] = spread(p.s, within(found[0], p.at, p.at+len(p.s)))
-				b.cache.put(k, got[k])
 			}
 			b.cache.mu.Unlock()
 			release()
@@ -350,12 +372,12 @@ type readingSet struct {
 	m  map[[32]byte]chan struct{}
 }
 
-// claim leaves out of units those another request reads now, and
-// claims the first chunk of the rest for this one: the rest's chunks and
-// parts (joinAt, at size), what is closed when a read of one left out
-// ends (nil when none was), and release, which ends this one's claim
-// once what it found is in the cache.
-func (r *readingSet) claim(units []string, size int) (chunks []string, parts [][]part, wait <-chan struct{}, release func()) {
+// claim leaves out of units those another request reads now, and claims
+// the first want chunks of the rest for this one: the chunks and parts
+// claimed (joinAt, at size; want of them, all when fewer), what is closed
+// when a read of one left out ends (nil when none was), and release,
+// which ends this one's claim once what it found is in the cache.
+func (r *readingSet) claim(units []string, size, want int) (chunks []string, parts [][]part, wait <-chan struct{}, release func()) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var rest []string
@@ -372,16 +394,25 @@ func (r *readingSet) claim(units []string, size int) (chunks []string, parts [][
 	if len(chunks) == 0 {
 		return nil, nil, wait, func() {}
 	}
+	if want < 1 {
+		want = 1
+	}
+	if want > len(chunks) {
+		want = len(chunks)
+	}
+	chunks, parts = chunks[:want], parts[:want]
 	if r.m == nil {
 		r.m = map[[32]byte]chan struct{}{}
 	}
 	c := make(chan struct{})
 	var ks [][32]byte
-	for _, p := range parts[0] {
-		k := sha256.Sum256([]byte(p.s))
-		if _, ok := r.m[k]; !ok {
-			r.m[k] = c
-			ks = append(ks, k)
+	for _, ps := range parts {
+		for _, p := range ps {
+			k := sha256.Sum256([]byte(p.s))
+			if _, ok := r.m[k]; !ok {
+				r.m[k] = c
+				ks = append(ks, k)
+			}
 		}
 	}
 	return chunks, parts, wait, func() {
