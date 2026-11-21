@@ -741,7 +741,6 @@ func (s *Server) images(edit bool) http.HandlerFunc {
 			writeError(w, provider.Chat, code, msg)
 			s.record(call)
 		}
-		named := d.Model != "" // a gateway key's models hold one the caller names (#882)
 		if d.Model == "" {
 			m, ok := drawer()
 			if !ok {
@@ -751,6 +750,20 @@ func (s *Server) images(edit bool) http.HandlerFunc {
 				}
 				fail(400, "no model to draw with: pick one in magpie's Settings → Models → Images → Image generation, or name one")
 				return
+			}
+			// a key held to some models may use only those (#7444): the
+			// image is drawn with one it may use, the picked one while it
+			// may, else one of the image models it may
+			if who, held := keyHolds(r); len(who.Models) > 0 {
+				picked := m
+				m, ok = keyMediaModel(picked, imageModels, func(ref string) bool {
+					return imageMayUse(r, s, who, held, ref)
+				})
+				if !ok {
+					code, msg := keyModelRefusal(w, who, picked)
+					fail(code, msg)
+					return
+				}
 			}
 			d.Model, call.Model = m, m
 		}
@@ -772,7 +785,9 @@ func (s *Server) images(edit bool) http.HandlerFunc {
 			r = heldByGroup(r, g) // held to the group's accounts, if it is
 		}
 		keyWho, keyHeld := keyHolds(r)
-		if named && (isGroup && !groupGiven(r, keyWho, keyHeld, g, ms) || keyHeld && !isGroup && !modelAllowed(keyWho, p, model)) {
+		// the key's models hold the model the image is drawn with, the one
+		// the request names and the one magpie picks alike (#882, #7444)
+		if isGroup && !groupGiven(r, keyWho, keyHeld, g, ms) || keyHeld && !isGroup && !modelAllowed(keyWho, p, model) {
 			fail(keyModelRefusal(w, keyWho, d.Model))
 			return
 		}
@@ -923,6 +938,40 @@ func (s *Server) images(edit bool) http.HandlerFunc {
 // other names a model on its own.
 func drawingGroup(asked string, p provider.Provider, model string) (provider.Group, []provider.Member, bool) {
 	return groupToMake(asked, p, model, drawingMembers)
+}
+
+// imageMayUse says the key may use the image model ref: a routing group it
+// may use, else a model of a provider it may use. held says the key is
+// held to some models, which is when this is asked.
+func imageMayUse(r *http.Request, s *Server, who access.Identity, held bool, ref string) bool {
+	p, model, ok := s.drawingModel(r, ref)
+	if !ok {
+		return false
+	}
+	g, ms, isGroup := drawingGroup(ref, p, model)
+	if isGroup {
+		return groupGiven(r, who, held, g, ms)
+	}
+	return modelListed(who, p, model)
+}
+
+// imageModels are the models an image may be drawn with, every provider's
+// image models, in the order they are offered.
+func imageModels() []string {
+	var out []string
+	for _, p := range provider.All() {
+		if !p.On() || p.DecideOnly() {
+			continue
+		}
+		for _, m := range OfferedDrawers(p) {
+			ref := p.ID + "/" + m.ID
+			if _, off := modelOff(p, m.ID, ref); off { // disabled by the user (#1867)
+				continue
+			}
+			out = append(out, ref)
+		}
+	}
+	return out
 }
 
 // groupToMake is drawingGroup with the group's members found by find:

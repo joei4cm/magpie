@@ -385,6 +385,72 @@ func bareVideomaker(name string) (provider.Provider, string, bool) {
 // grokVideoFamily is the family of a Grok subscription's video models.
 const grokVideoFamily = "grok-imagine-video"
 
+// videoTarget is where a video is made: the provider and model of ref —
+// a routing group's first member of it, the provider's own model of a
+// bare name, or the one the catalog knows.
+func videoTarget(ref string) (provider.Provider, string, bool) {
+	p, model, ok := mediaGroupFirst(ref, provider.KindVideo)
+	if !ok {
+		p, model, ok = provider.Resolve(ref)
+	}
+	if !ok {
+		p, model, ok = bareVideomaker(ref)
+	}
+	return p, model, ok
+}
+
+// videoGroup is the routing group a video names, with its members, when it
+// names one.
+func videoGroup(ref string, p provider.Provider, model string) (provider.Group, []provider.Member, bool) {
+	g, ms, isGroup := mediaMembers(ref, provider.KindVideo)
+	if !isGroup {
+		g, ms, isGroup = groupToMake(ref, p, model, func(ref string) (provider.Group, []provider.Member, bool) {
+			return mediaMembers(ref, provider.KindVideo)
+		})
+	}
+	return g, ms, isGroup
+}
+
+// videoMayUse says the key may use the video model ref: a routing group it
+// may use, else a model of a provider it may use. held says the key is
+// held to some models, which is when this is asked.
+func videoMayUse(r *http.Request, who access.Identity, held bool, ref string) bool {
+	p, model, ok := videoTarget(ref)
+	if !ok {
+		return false
+	}
+	g, ms, isGroup := videoGroup(ref, p, model)
+	if isGroup {
+		return groupGiven(r, who, held, g, ms)
+	}
+	return modelListed(who, p, model)
+}
+
+// videoModels are the models a video may be made with, every provider's
+// video models, in the order the Automatic pick takes them among (a
+// MiniMax key's come last: they are paid by the second).
+func videoModels() []string {
+	var out []string
+	var paid []string
+	for _, p := range provider.All() {
+		if !p.On() || p.DecideOnly() {
+			continue
+		}
+		for _, m := range OfferedVideomakers(p) {
+			ref := p.ID + "/" + m.ID
+			if _, off := modelOff(p, m.ID, ref); off { // disabled by the user (#1867)
+				continue
+			}
+			if filmsMiniMax(p) {
+				paid = append(paid, ref)
+				continue
+			}
+			out = append(out, ref)
+		}
+	}
+	return append(out, paid...)
+}
+
 // filming is one videos request, whichever shape it came in.
 type filming struct {
 	Model, Prompt, Seconds, Size string
@@ -1102,22 +1168,29 @@ func (s *Server) videosCreate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, provider.Chat, code, msg)
 		s.record(call)
 	}
-	named := f.Model != "" // a gateway key's models hold one the caller names (#882)
 	if f.Model == "" {
 		m, ok := videomaker()
 		if !ok {
 			fail(400, "no model to make videos with: sign in to a Grok subscription or set up a provider that makes videos (a MiniMax API key makes them with MiniMax-H3), and leave Settings → Models → Images → Image generation on, or name one")
 			return
 		}
+		// a key held to some models may use only those (#7444): the video
+		// is made with one it may use, the picked one while it may, else
+		// one of the video models it may
+		if who, held := keyHolds(r); len(who.Models) > 0 {
+			picked := m
+			m, ok = keyMediaModel(picked, videoModels, func(ref string) bool {
+				return videoMayUse(r, who, held, ref)
+			})
+			if !ok {
+				code, msg := keyModelRefusal(w, who, picked)
+				fail(code, msg)
+				return
+			}
+		}
 		f.Model, call.Model = m, m
 	}
-	p, model, ok := mediaGroupFirst(f.Model, provider.KindVideo)
-	if !ok {
-		p, model, ok = provider.Resolve(f.Model)
-	}
-	if !ok {
-		p, model, ok = bareVideomaker(f.Model)
-	}
+	p, model, ok := videoTarget(f.Model)
 	if !ok {
 		if off, isOff := provider.SwitchedOff(f.Model); isOff {
 			fail(404, switchedOff(off, f.Model))
@@ -1126,17 +1199,14 @@ func (s *Server) videosCreate(w http.ResponseWriter, r *http.Request) {
 		fail(404, fmt.Sprintf("magpie knows no model %q to make videos with", f.Model))
 		return
 	}
-	g, ms, isGroup := mediaMembers(f.Model, provider.KindVideo)
-	if !isGroup {
-		g, ms, isGroup = groupToMake(f.Model, p, model, func(ref string) (provider.Group, []provider.Member, bool) {
-			return mediaMembers(ref, provider.KindVideo)
-		})
-	}
+	g, ms, isGroup := videoGroup(f.Model, p, model)
 	if isGroup {
 		r = heldByGroup(r, g) // held to the group's accounts, if it is
 	}
 	keyWho, keyHeld := keyHolds(r)
-	if named && (isGroup && !groupGiven(r, keyWho, keyHeld, g, ms) || keyHeld && !isGroup && !modelAllowed(keyWho, p, model)) {
+	// the key's models hold the model the video is made with, the one the
+	// request names and the one magpie picks alike (#882, #7444)
+	if isGroup && !groupGiven(r, keyWho, keyHeld, g, ms) || keyHeld && !isGroup && !modelAllowed(keyWho, p, model) {
 		fail(keyModelRefusal(w, keyWho, f.Model))
 		return
 	}
