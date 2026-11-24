@@ -1753,6 +1753,24 @@ const sponsorMail = "mailto:yetoneful@gmail.com?subject=Sponsoring%20magpie"
 // (agent.OpenAppLink); tests stand in for the system's answer.
 var appLink = agent.OpenAppLink
 
+// afterCatalog runs a route's handler and then waits for the agents' catalog
+// sync it may have started (agent.SyncCatalogSoon). A test drives these
+// routes through httptest, whose ServeHTTP returns once the handler does;
+// settling there means the request comes back with the agents' files
+// written, so a test's TempDir can't be removed with the sync's
+// stash.json still landing in it (#7689, the gui sibling of #5243). In
+// the running app the same wait is a no-op more often than not — the
+// sync of a routine save has long finished — and otherwise no slower
+// than the write it is already waiting on elsewhere; the request the
+// save answered still returns as soon as it did before, since the settle
+// sits after the handler's response is written, not before it.
+func afterCatalog(h http.HandlerFunc) http.HandlerFunc {
+	return func(rw http.ResponseWriter, r *http.Request) {
+		h(rw, r)
+		agent.SyncCatalogSettled()
+	}
+}
+
 func providerRoutes(mux *http.ServeMux, w Windows) {
 	importAppsRoutes(mux)
 	pluginRoutes(mux, w)
@@ -1982,7 +2000,7 @@ func providerRoutes(mux *http.ServeMux, w Windows) {
 		rw.Header().Set("Cache-Control", "max-age=31536000, immutable")
 		http.ServeFile(rw, r, f)
 	})
-	mux.HandleFunc("POST /api/provider/{action}", func(rw http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /api/provider/{action}", afterCatalog(func(rw http.ResponseWriter, r *http.Request) {
 		var req struct {
 			provider.Provider
 			// Proxy is the proxy its requests go through (#237), "" to
@@ -3470,7 +3488,7 @@ func providerRoutes(mux *http.ServeMux, w Windows) {
 		// the tray panel's account switch draws the kept list: a change
 		// made here is in it at once
 		keepProviders(st)
-	})
+	}))
 	// How much of its allowance each of an agent's accounts has used.
 	mux.HandleFunc("GET /api/login/usage", func(rw http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
@@ -3481,7 +3499,7 @@ func providerRoutes(mux *http.ServeMux, w Windows) {
 	})
 	// Switching the account an agent is signed in to, among those magpie
 	// remembers, and forgetting one.
-	mux.HandleFunc("POST /api/login/{action}", func(rw http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /api/login/{action}", afterCatalog(func(rw http.ResponseWriter, r *http.Request) {
 		var in struct{ Agent, User string }
 		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 			fail(rw, err)
@@ -3525,7 +3543,7 @@ func providerRoutes(mux *http.ServeMux, w Windows) {
 		st.Moved = moved
 		writeJSON(rw, st)
 		keepProviders(st) // as a provider action's: the panel's switch draws it
-	})
+	}))
 	// whether a Claude subscription's runs are Claude Code's interactive
 	// mode or -p, and why -p, for the Claude Code provider page; read when
 	// the page opens, not in /api/providers' polls
@@ -3733,7 +3751,7 @@ func providerRoutes(mux *http.ServeMux, w Windows) {
 	// Antigravity Cockpit, Antigravity Manager, CLIProxyAPI; ChatGPT's and
 	// Claude's from CLIProxyAPI or the agents' own files), each file's
 	// text as it is; each checked with the vendor before it is kept.
-	mux.HandleFunc("POST /api/signin/import", func(rw http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /api/signin/import", afterCatalog(func(rw http.ResponseWriter, r *http.Request) {
 		var in struct {
 			Agent string
 			Files []string
@@ -3787,7 +3805,7 @@ func providerRoutes(mux *http.ServeMux, w Windows) {
 			Results   []provider.ImportedAccount `json:"results"`
 			Providers providersJSON              `json:"providers"`
 		}{res, providersState()})
-	})
+	}))
 	// ChatGPT and Claude accounts taken out as a file Sub2API, CLIProxyAPI
 	// or magpie imports (heyiwei5 and Rk1ngggg on X). The file holds live
 	// sign-ins: it is written 0600 into Downloads, never sent to the page,

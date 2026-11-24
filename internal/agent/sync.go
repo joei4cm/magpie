@@ -96,6 +96,21 @@ func init() { soon.idle = sync.NewCond(&soon.Mutex) }
 // on it took seconds now and then on Windows, while an agent was at work
 // (CyberCaius on Discord: 路由组和供应商编辑保存有时候保存会卡很久). A sync
 // already running takes the change in its next round, as SyncCatalog does.
+// holdCatalogSoon, when set, runs inside each SyncCatalogSoon round
+// before the sync. A test holds a round here to prove a caller has
+// settled it: an unsettled request returns while the round is parked.
+var holdCatalogSoon func()
+
+// HoldCatalogSoon parks every SyncCatalogSoon round until the channel it
+// hands back is closed: a test holds a round to prove the path that
+// started it has settled it. It hands the restore; closing the channel
+// lets the parked rounds run.
+func HoldCatalogSoon() (release func(), restore func()) {
+	gate := make(chan struct{})
+	holdCatalogSoon = func() { <-gate }
+	return func() { close(gate) }, func() { holdCatalogSoon = nil }
+}
+
 func SyncCatalogSoon() {
 	soon.Lock()
 	soon.n++
@@ -108,6 +123,9 @@ func SyncCatalogSoon() {
 			}
 			soon.Unlock()
 		}()
+		if holdCatalogSoon != nil {
+			holdCatalogSoon()
+		}
 		SyncCatalog()
 	}()
 }
