@@ -74,15 +74,26 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
           }
           await t.test(`${kind}: the market is far down, and the button takes the reader there`, async () => {
             await view.evaluate((e) => { e.scrollTop = 0; });
-            const mk = view.locator(`.mk[data-market="${kind}"]`);
-            const below = await mk.evaluate((m) => m.getBoundingClientRect().top - m.closest(".view").getBoundingClientRect().bottom);
+            // the market and the measure of it in one turn: the page draws
+            // the market again on its own, and a node resolved in an
+            // earlier turn can be the one just replaced, its .closest(".view")
+            // then null (#7685)
+            const belowH = await page.waitForFunction((k) => {
+              const m = document.querySelector(`#view-library .mk[data-market="${k}"]`);
+              const v = m && m.closest(".view");
+              return v ? m.getBoundingClientRect().top - v.getBoundingClientRect().bottom : false;
+            }, kind);
+            const below = await belowH.jsonValue();
             assert(below > 700, `the market is only ${below}px below the view`);
             await go.waitFor();
             // the strip and its button fit the window; nothing has a left border
-            const fit = await head.evaluate((h) => {
-              const b = h.querySelector(".lib-discover").getBoundingClientRect(), v = h.closest(".view");
-              return { right: b.right, width: v.getBoundingClientRect().right, wrapped: h.querySelector(".lib-discover span:last-child").getClientRects().length > 1 || h.querySelector(".lib-discover").scrollWidth > h.querySelector(".lib-discover").clientWidth, side: v.scrollWidth - v.clientWidth, stripe: ((c) => c.borderLeftWidth !== c.borderRightWidth || c.borderLeftColor !== c.borderRightColor)(getComputedStyle(h.querySelector(".lib-discover"))) };
+            const fitH = await page.waitForFunction(() => {
+              const h = document.querySelector("#view-library .lib-head");
+              const d = h && h.querySelector(".lib-discover"), v = h && h.closest(".view");
+              if (!d || !v) return false;
+              return { right: d.getBoundingClientRect().right, width: v.getBoundingClientRect().right, wrapped: d.querySelector("span:last-child").getClientRects().length > 1 || d.scrollWidth > d.clientWidth, side: v.scrollWidth - v.clientWidth, stripe: ((c) => c.borderLeftWidth !== c.borderRightWidth || c.borderLeftColor !== c.borderRightColor)(getComputedStyle(d)) };
             });
+            const fit = await fitH.jsonValue();
             assert(fit.right <= fit.width, `the button runs out of the view: ${JSON.stringify(fit)}`);
             assert.equal(fit.side, 0, "the view scrolls sideways");
             assert(!fit.wrapped, "the button's label wraps");
