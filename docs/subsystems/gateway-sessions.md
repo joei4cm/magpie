@@ -1488,6 +1488,13 @@ gone, `MoveCodexProvider` moves it to the one Codex is on first (its files
 in magpie's trash), and it resumes there (mrten_95615 on Discord). A WSL
 distro's Codex session is as listed. `TestCodexResumeOnItsProvider`; both
 cases were resumed by a real Codex 0.166.0 in a sandbox `CODEX_HOME`.
+A Claude Code session listed from a Claude home other than the config's own
+(appdir.ClaudeHomes picks up `~/.claude-work` and the account switchers'
+folders) resumes with `CLAUDE_CONFIG_DIR` set to its own folder
+(`resumeCommand`, `claudeHomeOfPath`), since `claude --resume` looks for the
+session under its own config's `projects/`; one of the default folder's, or
+of a link to it, names none (`TestResumeNamesTheClaudeHomeItsSessionIsIn`,
+#7694).
 
 The Sessions page draws only main sessions on top. A session's subagents are
 folded under its row ("2 subagents"); unfolded, each is a row of its task and

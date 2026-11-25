@@ -3059,6 +3059,19 @@ func resumeCommand(distro, agent, id, cwd, path string) string {
 	switch agent {
 	case "claude":
 		run = "claude --resume " + id
+		// a session in another Claude home (~/.claude-work, an account
+		// switcher's folder) is resumed with CLAUDE_CONFIG_DIR set to
+		// it: Claude Code else looks under its own config's projects/
+		// and can't find the session (#7694, zwenooo). A path under the
+		// default folder needs none; the folders are compared by what
+		// their links lead to, so a link to it isn't taken for another.
+		if home := claudeHomeOfPath(path); home != "" && !sameDir(home, ClaudeDir()) {
+			if runtime.GOOS == "windows" {
+				run = "$env:CLAUDE_CONFIG_DIR='" + strings.ReplaceAll(home, "'", "''") + "'; " + run
+			} else {
+				run = "CLAUDE_CONFIG_DIR=" + shellQuote(home) + " " + run
+			}
+		}
 	case "codex":
 		run = "codex resume " + id
 	case "opencode":
@@ -3121,6 +3134,20 @@ func resumeCommand(distro, agent, id, cwd, path string) string {
 }
 
 func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+
+// claudeHomeOfPath is the Claude config folder a session's file is in —
+// <home>/projects/<project>/<id>.jsonl — "" for a path that isn't under
+// a Claude home's projects/.
+func claudeHomeOfPath(path string) string {
+	if path == "" {
+		return ""
+	}
+	home := filepath.Dir(filepath.Dir(path))
+	if filepath.Base(home) != "projects" {
+		return ""
+	}
+	return filepath.Dir(home)
+}
 
 // Find is a session by agent and id: a listed one, else one Get finds
 // under agent:id. One nothing was said in is found too, as ListAgent lists
