@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"sort"
+	"strings"
 
 	"github.com/yetone/magpie/internal/plugin"
 	"github.com/yetone/magpie/internal/provider"
@@ -51,9 +53,15 @@ func gatewayReply(proto provider.Protocol, body []byte) (json.RawMessage, error)
 	}
 	var c collector
 	var completed json.RawMessage
+	items := map[int]json.RawMessage{}
+	type textItem struct {
+		id    string
+		parts map[int]*strings.Builder
+	}
+	texts := map[int]*textItem{}
 	decode := decoder(proto)
 	ended := false
-	err := readSSE(bytes.NewReader(body), func(_ string, data string) error {
+	err := readSSE(bytes.NewReader(body), func(event string, data string) error {
 		if data == "[DONE]" {
 			ended = true
 			return nil
@@ -63,11 +71,63 @@ func gatewayReply(proto provider.Protocol, body []byte) (json.RawMessage, error)
 		}
 		if proto == provider.Responses {
 			var e struct {
-				Type     string          `json:"type"`
-				Response json.RawMessage `json:"response"`
+				Type         string          `json:"type"`
+				Response     json.RawMessage `json:"response"`
+				Item         json.RawMessage `json:"item"`
+				OutputIndex  int             `json:"output_index"`
+				ContentIndex int             `json:"content_index"`
+				ItemID       string          `json:"item_id"`
+				Delta        string          `json:"delta"`
 			}
-			if json.Unmarshal([]byte(data), &e) == nil && e.Type == "response.completed" && len(e.Response) > 0 {
-				completed = e.Response
+			if json.Unmarshal([]byte(data), &e) == nil {
+				// the type may be written only on the event: line; the
+				// decoder reads it from the data
+				if e.Type == "" {
+					e.Type = event
+					var m map[string]json.RawMessage
+					if json.Unmarshal([]byte(data), &m) == nil && m != nil {
+						m["type"], _ = json.Marshal(event)
+						if b, err := json.Marshal(m); err == nil {
+							data = string(b)
+						}
+					}
+				}
+				switch e.Type {
+				case "response.completed", "response.incomplete":
+					// an incomplete stream still ended: its response is the
+					// reply, and the hook reads the status (#7760)
+					var terminal map[string]json.RawMessage
+					if json.Unmarshal(e.Response, &terminal) != nil || len(terminal) == 0 {
+						return errors.New("invalid Responses terminal")
+					}
+					completed = e.Response
+					if e.Type == "response.incomplete" && str(terminal, "status") != "incomplete" {
+						terminal["status"] = json.RawMessage(`"incomplete"`)
+						completed, _ = json.Marshal(terminal)
+					}
+					ended = true
+				case "response.output_item.done":
+					// the output the client got, for a completed response
+					// that names none (#7760)
+					if e.OutputIndex >= 0 && len(e.Item) > 0 && e.Item[0] == '{' {
+						items[e.OutputIndex] = e.Item
+					}
+				case "response.output_text.delta":
+					if e.OutputIndex >= 0 && e.ContentIndex >= 0 && e.Delta != "" {
+						t := texts[e.OutputIndex]
+						if t == nil {
+							t = &textItem{id: e.ItemID, parts: map[int]*strings.Builder{}}
+							texts[e.OutputIndex] = t
+						}
+						if t.id == "" {
+							t.id = e.ItemID
+						}
+						if t.parts[e.ContentIndex] == nil {
+							t.parts[e.ContentIndex] = new(strings.Builder)
+						}
+						t.parts[e.ContentIndex].WriteString(e.Delta)
+					}
+				}
 			}
 		}
 		return decode(data, func(e Event) {
@@ -87,7 +147,26 @@ func gatewayReply(proto provider.Protocol, body []byte) (json.RawMessage, error)
 		return nil, errors.New(c.err)
 	}
 	if completed != nil {
-		return completed, nil
+		for index, t := range texts {
+			if _, exists := items[index]; exists {
+				continue
+			}
+			indices := make([]int, 0, len(t.parts))
+			for i := range t.parts {
+				indices = append(indices, i)
+			}
+			sort.Ints(indices)
+			content := make([]map[string]any, 0, len(indices))
+			for _, i := range indices {
+				content = append(content, map[string]any{"type": "output_text", "text": t.parts[i].String(), "annotations": []any{}})
+			}
+			message := map[string]any{"type": "message", "role": "assistant", "content": content}
+			if t.id != "" {
+				message["id"] = t.id
+			}
+			items[index], _ = json.Marshal(message)
+		}
+		return withStreamedOutput(completed, items), nil
 	}
 	res := c.finish()
 	return render(proto, res, &Request{Model: res.Model}), nil
