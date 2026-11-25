@@ -73,8 +73,10 @@ type Skill struct {
 	// is never carried (Collect leaves it out) and a sync keeps it (Put).
 	OffHere bool `json:"offHere,omitempty"`
 	// Called is the name its SKILL.md gives, when the library keeps it
-	// under another because a skill from elsewhere had that name first
-	// (skill_beside.go). Its SKILL.md is named as the library names it.
+	// under another: because a skill from elsewhere had that name first
+	// (skill_beside.go), or because the name is one the library can't
+	// hold (one in another script, "头脑风暴"; ownName). Its SKILL.md is
+	// named as the library names it.
 	Called string `json:"called,omitempty"`
 	// Note is the user's own word on what the skill is for or when to
 	// use it, beside its SKILL.md's description (youyo.p on Discord).
@@ -256,6 +258,40 @@ func nameFor(folder string, m meta) string {
 		return n
 	}
 	return fitName(m.Name)
+}
+
+// ownName is the name a skill the agents have of their own goes by in
+// the library: the name of the folder it is in, when that is a name the
+// library can take, and, when it is not (a name in another script,
+// "头脑风暴"), one made of it (libName). The folder keeps the name it
+// has where it is: this is the name the library takes it under.
+func ownName(folder string, m meta) string {
+	if checkName("skill", folder) == nil {
+		return folder
+	}
+	return libName(folder, m)
+}
+
+// libName is the name a skill in the folder named folder goes by in the
+// library: what its SKILL.md says, made fit, or the folder's own name,
+// made fit (nameFor), and, when neither of those is a name the library
+// can take (a name in another script with no ASCII in it at all), one
+// made of the folder's own name (madeName). The same folder always gets
+// the same name, so a skill keeps the name it was given.
+func libName(folder string, m meta) string {
+	if n := nameFor(folder, m); checkName("skill", n) == nil {
+		return n
+	}
+	return madeName(folder)
+}
+
+// madeName is a name the library can take, made of a folder's own name,
+// for a skill whose own name is in another script with no ASCII in it at
+// all ("头脑风暴"): "skill-" and eight of the name's hash, so that the
+// same folder always gets the same name and this one is told from
+// another.
+func madeName(folder string) string {
+	return "skill-" + hash(folder)[:8]
 }
 
 // srcFolder is the name of the folder a source's top is: a repository's
@@ -1319,7 +1355,7 @@ func candidates(root, sub, top string) []Candidate {
 			if rel == "." {
 				rel, folder = "", top
 			}
-			out = append(out, Candidate{Path: filepath.ToSlash(rel), Name: nameFor(folder, m), Description: m.Description})
+			out = append(out, Candidate{Path: filepath.ToSlash(rel), Name: libName(folder, m), Description: m.Description})
 			if skillsBeside(dir) < 2 {
 				return
 			}
@@ -1641,6 +1677,9 @@ func installFrom(l *Library, p *Probe, paths, agents []string, shown bool, in *i
 		}
 		from := filepath.Join(p.root, filepath.FromSlash(c.Path))
 		src := p.src
+		// called is the name its SKILL.md gave, when it is named as the
+		// library names it below
+		called := ""
 		// the same skill from the same place is had already, whatever
 		// the user has changed in it since and whatever it is called
 		// here; another by that name goes in beside it, by a name of its
@@ -1749,7 +1788,18 @@ func installFrom(l *Library, p *Probe, paths, agents []string, shown bool, in *i
 				in.skip(c.Name, err)
 				continue
 			}
+			// the name the SKILL.md gives, which the copy fetched later is
+			// named too, so that the two are the same skill
 			if name != c.Name {
+				called = c.Name
+			}
+			if m, _ := readMeta(from); m.Name != "" && !nameRe.MatchString(m.Name) {
+				// a SKILL.md that names itself in another script is named
+				// as the library names it, so an agent takes it for the
+				// skill it is
+				called = m.Name
+			}
+			if called != "" {
 				if err := nameSkill(dir, name); err != nil {
 					os.RemoveAll(dir)
 					in.skip(c.Name, err)
@@ -1759,8 +1809,8 @@ func installFrom(l *Library, p *Probe, paths, agents []string, shown bool, in *i
 			in.added = append(in.added, name)
 		}
 		sk := &Skill{Name: name, Source: &src, Agents: slices.Clone(agents)}
-		if name != c.Name {
-			sk.Called = c.Name
+		if called != "" {
+			sk.Called = called
 		}
 		if src.Kind == "git" {
 			sk.Hash, sk.Own, sk.Commit = hashDir(dir), ownHash(dir), gitHeadOf(p.root)
@@ -2540,13 +2590,27 @@ func foundSkills(l *Library) []FoundSkill {
 			// one found there
 			// and the skill router's entry and slash stubs are magpie's own
 			// (skill_router.go)
-			if strings.HasPrefix(name, ".") || ours(p, name) && (f == nil || f.Library == "") || l.skill(name) != nil || !nameRe.MatchString(name) ||
-				routerOurs(p) {
+			if strings.HasPrefix(name, ".") || ours(p, name) && (f == nil || f.Library == "") || routerOurs(p) {
+				continue
+			}
+			if nameRe.MatchString(name) && l.skill(name) != nil {
+				// the library has a skill by that name already: nothing to
+				// bring in
 				continue
 			}
 			m, ok := readMeta(p)
 			if !ok {
 				continue
+			}
+			if !nameRe.MatchString(name) {
+				// a folder whose name is no name the library can take (a
+				// name in another script): it goes by the name its
+				// SKILL.md gives, made fit, or one made of the folder's
+				// own name (ownName), and the library's having a skill
+				// by that name keeps it out
+				if pl.lib || l.skill(ownName(name, m)) != nil {
+					continue
+				}
 			}
 			r := realDir(p)
 			switch {
@@ -2686,10 +2750,15 @@ func importSkill(l *Library, found []FoundSkill, name string) error {
 	if i < 0 {
 		return fmt.Errorf("no agent has a skill called %s that the library hasn't", name)
 	}
-	if slices.ContainsFunc(l.Skills, func(s *Skill) bool { return s.Name == name }) {
-		return fmt.Errorf("the library has a skill called %s already", name)
-	}
 	f := found[i]
+	// the name it goes by in the library: the name of the folder it is
+	// in, when that is a name the library can take, and, when it is not
+	// (a name in another script), one made of it (ownName)
+	m, _ := readMeta(f.real)
+	lib := ownName(name, m)
+	if slices.ContainsFunc(l.Skills, func(s *Skill) bool { return s.Name == lib }) {
+		return fmt.Errorf("the library has a skill called %s already", lib)
+	}
 	if err := os.MkdirAll(skillsDir(), 0o755); err != nil {
 		return err
 	}
@@ -2706,6 +2775,9 @@ func importSkill(l *Library, found []FoundSkill, name string) error {
 	// one in the shared ~/.agents/skills (or a link into it) stays
 	// there, linked to: the shared folder is the user's, never emptied
 	shared := f.Shared != "" || within(f.real, realDir(sharedSkillsDir()))
+	// called is the name its SKILL.md gave, when it is named as the
+	// library names it below
+	called := ""
 	switch {
 	case f.Library != "":
 		// in the library's folder already (#595): listed where it is, a
@@ -2719,7 +2791,7 @@ func importSkill(l *Library, found []FoundSkill, name string) error {
 		// folder points its own link at the new one when it updates
 		// (iomect's ego lite, #2635), and the library follows
 		via := linkVia(f.at, f.real)
-		if err := dirLink(via, skillDir(name)); err != nil {
+		if err := dirLink(via, skillDir(lib)); err != nil {
 			return err
 		}
 		src.Dir = via
@@ -2728,10 +2800,18 @@ func importSkill(l *Library, found []FoundSkill, name string) error {
 		// (a file in it held open) has brought it in all the same: what is
 		// left is set aside below, not left to stand in the library's way
 		var left *leftBehind
-		if err := move(f.real, skillDir(name)); err != nil && !errors.As(err, &left) {
+		if err := move(f.real, skillDir(lib)); err != nil && !errors.As(err, &left) {
 			return err
 		}
 		src = nil
+		// a SKILL.md that names itself in another script is named as the
+		// library names it, so an agent takes it for the skill it is
+		if m.Name != "" && !nameRe.MatchString(m.Name) {
+			if err := nameSkill(skillDir(lib), lib); err != nil {
+				return err
+			}
+			called = m.Name
+		}
 	}
 	// where it was, for Remove to put it back as it was (BeiWeiji on X):
 	// one already in the library's own folder was no agent's
@@ -2760,7 +2840,7 @@ func importSkill(l *Library, found []FoundSkill, name string) error {
 			p := filepath.Join(t.Skills, name)
 			if linked(p) {
 				os.Remove(p)
-			} else if _, err := os.Lstat(p); err == nil && src == nil && realDir(p) != realDir(skillDir(name)) {
+			} else if _, err := os.Lstat(p); err == nil && src == nil && realDir(p) != realDir(skillDir(lib)) {
 				setAside(id, p)
 			}
 		}
@@ -2769,7 +2849,7 @@ func importSkill(l *Library, found []FoundSkill, name string) error {
 	// place (its copy kept aside), as the agents with the folder itself do
 	agents := slices.Concat(f.Agents, f.Copies)
 	slices.Sort(agents)
-	l.Skills = append(l.Skills, &Skill{Name: name, Source: src, Agents: slices.Compact(agents), From: from, Home: home})
+	l.Skills = append(l.Skills, &Skill{Name: lib, Source: src, Agents: slices.Compact(agents), From: from, Home: home, Called: called})
 	return nil
 }
 
@@ -2822,6 +2902,13 @@ func putBack(s *Skill) (bool, error) {
 		var left *leftBehind
 		if err := move(lib, h.Dir); err != nil && !errors.As(err, &left) {
 			return false, err
+		}
+		// the name the library gave its SKILL.md goes back to the one it
+		// gave itself, so it is back as it was
+		if s.Called != "" {
+			if err := nameSkill(h.Dir, s.Called); err != nil {
+				return false, err
+			}
 		}
 	} else {
 		// its folder is gone: nothing to give back

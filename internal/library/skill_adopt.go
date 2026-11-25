@@ -23,8 +23,10 @@ import (
 // leftovers among them), a folder with no SKILL.md, a copy of magpie's
 // (its mark) and the skill router's entry. A folder whose name is no
 // skill name (one in another script) is renamed to the name its SKILL.md
-// gives, made fit (nameFor), when that is free. It returns the skills it
-// brought in, and whether any of them is given to an agent.
+// gives, made fit, or to one made of the folder's own name (ownName),
+// when that is free, and its SKILL.md is named as the library names it.
+// It returns the skills it brought in, and whether any of them is given
+// to an agent.
 func (l *Library) adoptLibraryFolders() (adopted []string, given bool) {
 	es, err := os.ReadDir(skillsDir())
 	if err != nil {
@@ -45,7 +47,13 @@ func (l *Library) adoptLibraryFolders() (adopted []string, given bool) {
 			continue
 		}
 		if !nameRe.MatchString(name) {
-			n := nameFor(name, m)
+			// a folder whose name is no name the library can take (a
+			// name in another script) is named after the name its
+			// SKILL.md gives, made fit, or after one made of the
+			// folder's own name (ownName), and its SKILL.md is named as
+			// the library names it, so an agent takes it for the skill it
+			// is
+			n := ownName(name, m)
 			if checkName("skill", n) != nil || l.skill(n) != nil {
 				continue
 			}
@@ -55,6 +63,11 @@ func (l *Library) adoptLibraryFolders() (adopted []string, given bool) {
 			if err := os.Rename(p, skillDir(n)); err != nil {
 				log.Printf("library: naming the skill folder %s %s: %v", name, n, err)
 				continue
+			}
+			if m.Name != "" && !nameRe.MatchString(m.Name) {
+				if err := nameSkill(skillDir(n), n); err != nil {
+					log.Printf("library: naming the skill %s %s: %v", name, n, err)
+				}
 			}
 			name = n
 		}

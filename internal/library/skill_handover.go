@@ -100,6 +100,10 @@ func readsSharedHere(ts []*Target) []string {
 // original couldn't be taken away after a whole copy was made.
 func handOver(l *Library, found *[]FoundSkill, ts []*Target, name string) (left string, err error) {
 	sh := realDir(sharedSkillsDir())
+	// entryName is the name of the entry in the shared folder: the name
+	// the library knows the skill by, unless the library took it under a
+	// name it can hold and the one it had is not (ownName)
+	entryName := name
 	if l.skill(name) == nil {
 		if *found == nil {
 			*found = foundSkills(l)
@@ -110,6 +114,16 @@ func handOver(l *Library, found *[]FoundSkill, ts []*Target, name string) (left 
 		}
 		if err := importSkill(l, *found, name); err != nil {
 			return "", err
+		}
+		if l.skill(name) == nil {
+			// the library took it under a name it can hold, which the name
+			// it had is not: the handover is of that one
+			m, _ := readMeta((*found)[i].real)
+			n := ownName(name, m)
+			if l.skill(n) == nil {
+				return "", fmt.Errorf("the library has no %s after bringing %s in", n, name)
+			}
+			name = n
 		}
 	}
 	s := l.skill(name)
@@ -127,7 +141,7 @@ func handOver(l *Library, found *[]FoundSkill, ts []*Target, name string) (left 
 		if t.Skills == "" || t.Desktop != nil || realDir(t.Skills) == sh {
 			continue
 		}
-		q := filepath.Join(t.Skills, name)
+		q := filepath.Join(t.Skills, entryName)
 		if linked(q) && !ours(q, name) && realDir(q) == r {
 			strays = append(strays, q)
 			agents = append(agents, t.Agent.ID)
@@ -140,6 +154,17 @@ func handOver(l *Library, found *[]FoundSkill, ts []*Target, name string) (left 
 		}
 		if left, err = moveIn(r, lib); err != nil {
 			return "", err
+		}
+		// the folder is the library's own now: a SKILL.md that names
+		// itself in another script is named as the library names it, so
+		// an agent takes it for the skill it is
+		if m, _ := readMeta(lib); m.Name != "" && !nameRe.MatchString(m.Name) {
+			if err := nameSkill(lib, name); err != nil {
+				return "", err
+			}
+			if s.Called == "" {
+				s.Called = m.Name
+			}
 		}
 		if e := filepath.Clean(entry); e != r && linked(e) {
 			// a link in the shared folder to it there, by its name
