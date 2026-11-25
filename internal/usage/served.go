@@ -71,6 +71,20 @@ func Swapped(sent, served string) bool {
 	return a != "" && b != "" && squash(a) != squash(b) && a != "auto" && squash(bareModel(provider.EffortFamily(a))) != squash(b) && !GroupRouted(sent, served) && !ServingName(sent, served) && !RelayRenamed(sent, served) && !VendorAlias(sent, served) && !RegionTail(sent, served)
 }
 
+// SwappedOnWire reports whether served is another model than the model a
+// call went out for: not the same as the name sent on the wire, and not
+// the same as the model magpie holds it under. A provider's wires can
+// send a model under another id — Volcengine Ark's modelIDs send the
+// deployment's ep-… id while the reply names the model's own version
+// (deepseek-v4-1-flash-261017): the wire name and the version name never
+// match, yet it is the model asked for, not another swapped in (#7672).
+// Only when both the wire name and the model's own id read as another
+// model is it a swap, which is how the ledger's servedInstead reads it and
+// how the live route and the usage rows read it now.
+func SwappedOnWire(sent, model, served string) bool {
+	return Swapped(model, served) && Swapped(sent, served)
+}
+
 // regionTail is a region a vendor's id names its deployment of a model
 // by: WorkBuddy AI lists DeepSeek V4.1 Flash as deepseek-v4.1-flash-sg,
 // its paid id for the Singapore deployment (the plugin's product config
