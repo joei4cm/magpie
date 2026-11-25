@@ -258,6 +258,23 @@ local Claude Code, but cannot see a WSL shell's environment. A stopped distro
 must be running before these controls can read or write its settings.
 `TestClaudeSettingsWSL` verifies the distro boundary and the local settings.
 
+
+The Usage page's "Tuned for you" card, and the settings beside it that name no
+agent, write the Claude Code that is here (`claudeSettingsHere` in
+[`claude_attribution.go`](../../internal/agent/claude_attribution.go)): this
+machine's own when its folder holds what Claude Code keeps, else the first
+distro running one — on a Windows with Claude Code only in WSL, Apply used to
+write a `settings.json` under the Windows home that no Claude Code read, and
+Undo never reached the distro's (#7686). Where both are installed, this
+machine's stays the one written. The card's Undo stash is keyed
+`tune.claude.<knob>`, not by the file, so the place knows whether the stash is
+of its file (`tunePlace.other`): the agent sheet's own distro, beside this
+machine's Claude Code, leaves the card's stash alone (#7460), while the
+distro the card itself resolves to reads its Ours mark and forgets the stash
+on a pick in Claude Code's settings, as this machine's always did.
+`TestTuneClaudeHereIsTheWSLDistroWithoutOneInstalled` and
+`TestTuneClaudeHereStaysThisMachinesWithOneInstalled` cover both.
+
 ## Verification
 
 ```sh

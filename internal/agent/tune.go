@@ -316,13 +316,20 @@ type tunePlace struct {
 	env    []string
 	number bool
 	remote bool
+	// other says the file is another Claude Code's than the one the Usage
+	// card writes (an agent row's own distro, beside this machine's): the
+	// card's stash is of another file, so its Ours mark isn't read here
+	// and a pick in Claude Code's settings doesn't end the card's way
+	// back (#7460). The distro the card itself resolves to, with no
+	// Claude Code on this machine, is its own (#7686).
+	other bool
 }
 
 func tuneWhere(home, agent, knob, model string) (tunePlace, error) {
 	home = tuneHome(home)
 	switch agent {
 	case "claude":
-		return localClaudeSettings(home).tuneWhere(knob, model)
+		return claudeSettingsHere(home).tuneWhere(knob, model)
 	case "codex":
 		if knob == TuneCompact {
 			// the user's own limit in config.toml, which comes before Long
@@ -334,7 +341,7 @@ func tuneWhere(home, agent, knob, model string) (tunePlace, error) {
 }
 
 func (settings ClaudeSettings) tuneWhere(knob, model string) (tunePlace, error) {
-	spot := tunePlace{path: settings.path, remote: settings.distro != nil}
+	spot := tunePlace{path: settings.path, remote: settings.distro != nil, other: settings.distro != nil && !settings.tuned}
 	switch knob {
 	case TuneCompact:
 		name := claudeName(model)
@@ -437,7 +444,7 @@ func tuneReadAt(p tunePlace, agent, knob, model string) (TuneSetting, error) {
 			}
 		}
 	}
-	if p.remote {
+	if p.other {
 		return s, nil
 	}
 	if st, ok := tuneStashed(agent, knob, model); ok && s.Locked == "" {
@@ -889,9 +896,10 @@ func asyncGiveBack(home string, st tuneAsyncStash) error {
 // CLAUDE_CODE_PROMPT_CACHE_TTL or CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL),
 // so with one set nothing is written. The pick is the user's own: a value
 // the card stashed is forgotten, so its Undo never puts an older one back
-// over it.
+// over it — unless these settings are another Claude Code's than the card
+// writes (an agent row's distro, #7460), when the card's stash is left.
 func ClaudeCacheSet(home, knob, value string) error {
-	return localClaudeSettings(home).SetCache(knob, value)
+	return claudeSettingsHere(home).SetCache(knob, value)
 }
 
 func (settings ClaudeSettings) Cache(knob string) (TuneSetting, error) {
@@ -919,7 +927,7 @@ func (settings ClaudeSettings) SetCache(knob, value string) error {
 	if cur, _ := tuneReadAt(p, "claude", knob, ""); cur.Locked != "" {
 		return fmt.Errorf("%s=%s is set and comes before the setting: take it out first", cur.Locked, cur.Value)
 	}
-	if !p.remote {
+	if !p.other {
 		forget(tuneKey("claude", knob, ""))
 	}
 	if value == "" {

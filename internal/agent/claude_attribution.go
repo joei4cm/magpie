@@ -22,6 +22,13 @@ const (
 type ClaudeSettings struct {
 	path   string
 	distro *distro
+	// tuned marks the Claude Code the Usage page's card and the settings
+	// beside it write, as claudeSettingsHere resolves it: magpie's tune
+	// stash is of this file, so the card's own mark and the forget a pick
+	// in Claude Code's settings makes reach it. An agent row's own
+	// settings (a distro's, beside this machine's Claude Code) leave the
+	// stash of another file alone (#7460).
+	tuned bool
 }
 
 func (a *Agent) ClaudeSettings() (*ClaudeSettings, error) {
@@ -41,9 +48,28 @@ func localClaudeSettings(home string) ClaudeSettings {
 	return ClaudeSettings{path: filepath.Join(here(tuneHome(home)).claudeDir(), "settings.json")}
 }
 
+// claudeSettingsHere is the Claude Code settings of the computer magpie
+// runs on: this machine's own when its folder holds what Claude Code
+// keeps, else the first distro running one. On a Windows with Claude Code
+// only in WSL, the Usage card's Apply wrote a settings.json under the
+// Windows home that no Claude Code read, and Undo never reached the
+// distro's (#7686); where both are, this machine's stays the one written,
+// as it always was.
+func claudeSettingsHere(home string) ClaudeSettings {
+	local := localClaudeSettings(home)
+	if claudeDirIsClaude(filepath.Dir(local.path)) {
+		return local
+	}
+	if ds := wslReady("claude"); len(ds) > 0 {
+		at := ds[0].place("claude@wsl:" + ds[0].Name)
+		return ClaudeSettings{path: filepath.Join(at.claudeDir(), "settings.json"), distro: at.wsl, tuned: true}
+	}
+	return local
+}
+
 // ClaudeAttribution reads whether Claude Code adds its commit trailer.
 func ClaudeAttribution(home string) string {
-	return localClaudeSettings(home).Attribution()
+	return claudeSettingsHere(home).Attribution()
 }
 
 func (settings ClaudeSettings) Attribution() string {
@@ -67,7 +93,7 @@ func (settings ClaudeSettings) Attribution() string {
 // own default: what hid it is taken out) or off (attribution.commit = "").
 // A trailer text the user wrote is left as it is, whatever is asked.
 func ClaudeAttributionSet(home string, on bool) error {
-	return localClaudeSettings(home).SetAttribution(on)
+	return claudeSettingsHere(home).SetAttribution(on)
 }
 
 func (settings ClaudeSettings) SetAttribution(on bool) error {
