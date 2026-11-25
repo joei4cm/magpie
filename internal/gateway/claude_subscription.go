@@ -8421,13 +8421,19 @@ func relayFailing(w http.ResponseWriter, r *http.Request, from provider.Protocol
 	return 200, col.err
 }
 
-// bridgeTools are the caller's tools as the MCP helper offers them, less
-// those a named tool_choice rules out. A choice of none keeps them all:
-// Anthropic caches a prompt as its tools, then its system prompt, then
-// its messages, so a turn told none of them is a prefix the cache has
-// never seen, and was written to it whole, its tools and system prompt
-// too (bbfatx on X: a title or a summary asked with tool_choice none, of
-// a long conversation). The turn may call none of them (allowedTools).
+// bridgeTools are the caller's tools as the MCP helper offers them, all
+// of them whatever the tool choice. A named tool_choice rules none out:
+// the bridged run goes on to the client's next requests, which come back
+// to it and may call the tools the choice didn't name, and the turn the
+// choice forces is told in words and may call only the one it named
+// (toolChoiceAsk, allowedTools) — taking the rest out of the offer left
+// the run without them for the rest of the turn (Momentum96, #7733). A
+// choice of none keeps them all: Anthropic caches a prompt as its tools,
+// then its system prompt, then its messages, so a turn told none of them
+// is a prefix the cache has never seen, and was written to it whole, its
+// tools and system prompt too (bbfatx on X: a title or a summary asked
+// with tool_choice none, of a long conversation). The turn may call none
+// of them (allowedTools).
 // Each schema is folded to an object root (objectSchema), as a Messages
 // request magpie builds is: Claude Code leaves out an MCP tool whose
 // inputSchema has a oneOf, anyOf or allOf at its root, which Anthropic's
@@ -8436,9 +8442,6 @@ func relayFailing(w http.ResponseWriter, r *http.Request, from provider.Protocol
 func bridgeTools(req *Request) []bridgeTool {
 	tools := make([]bridgeTool, 0, len(req.Tools))
 	for _, t := range req.Tools {
-		if strings.HasPrefix(req.ToolChoice, "name:") && t.Name != strings.TrimPrefix(req.ToolChoice, "name:") {
-			continue
-		}
 		schema := t.Schema
 		if len(schema) == 0 {
 			schema = json.RawMessage(`{"type":"object","properties":{}}`)
@@ -8450,10 +8453,16 @@ func bridgeTools(req *Request) []bridgeTool {
 }
 
 // allowedTools is the client's tools a turn of req may call, nil for all
-// it offers (subscriptionRun.allowed): none when it chose none.
+// it offers (subscriptionRun.allowed): none when it chose none, only the
+// one it named. A named choice keeps the offer whole (bridgeTools) for the
+// run's next turns; only the turn it forces calls none but its own
+// (Momentum96, #7733).
 func allowedTools(req *Request) map[string]bool {
 	if req.ToolChoice == "none" {
 		return map[string]bool{}
+	}
+	if name, ok := strings.CutPrefix(req.ToolChoice, "name:"); ok {
+		return map[string]bool{name: true}
 	}
 	return nil
 }

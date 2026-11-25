@@ -142,8 +142,13 @@ done
 	// under the names it was offered them by
 	req := &Request{Tools: []Tool{{Name: "a.b"}, {Name: "a_b"}, {Name: long}}, ToolChoice: "name:a.b"}
 	offer := bridgeTools(req)
-	if len(offer) != 1 || !validRe.MatchString(offer[0].Name) || offer[0].Name == "a_b" {
-		t.Fatalf("tool_choice a.b offers %+v", offer)
+	if len(offer) != 3 || !validRe.MatchString(offer[0].Name) || offer[0].Name == "a_b" {
+		t.Fatalf("tool_choice a.b offers %+v, want all three, a.b under a valid name", offer)
+	}
+	// the run is offered them all, as a client's later calls come back to
+	// it, and the turn the choice forces may call only the one it named
+	if got := allowedTools(req); len(got) != 1 || !got["a.b"] {
+		t.Errorf("tool_choice a.b allows %v, want only a.b", got)
 	}
 	if got, want := toolChoiceAsk(req), "You must call the mcp__magpie__"+offer[0].Name+" tool."; !strings.Contains(got, want) {
 		t.Errorf("tool choice %q, want %q", got, want)
