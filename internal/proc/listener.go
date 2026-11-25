@@ -4,6 +4,7 @@ import (
 	"context"
 	"debug/buildinfo"
 	"errors"
+	"net"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -21,8 +22,57 @@ var ErrDenied = errors.New("not allowed to end it")
 
 // ListeningOn is the ids of the processes listening on TCP port, that this
 // user can see: lsof on a Mac, /proc on Linux, Get-NetTCPConnection on
-// Windows. Another user's process may be missing.
-func ListeningOn(ctx context.Context, port int) ([]int, error) { return listeningOn(ctx, port) }
+// Windows. Another user's process may be missing. Every listener on the
+// port is read, at whatever address: for the holder of one of ours, ask
+// ListeningOnAddr.
+func ListeningOn(ctx context.Context, port int) ([]int, error) { return listeningOn(ctx, "", port) }
+
+// ListeningOnAddr is the ids of the processes listening on TCP addr (a
+// host:port), that this user can see: a program listening on the same port
+// number at another address holds no port of this one's, and is not one of
+// them (a qemu on another interface's port beside magpie's gateway was
+// taken for the holder of it, #7754). One listening on every interface
+// (0.0.0.0, ::) holds the port for any address, and is one of them.
+func ListeningOnAddr(ctx context.Context, addr string) ([]int, error) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, err
+	}
+	p, err := strconv.Atoi(port)
+	if err != nil {
+		return nil, err
+	}
+	return listeningOn(ctx, host, p)
+}
+
+// addrMatches says whether a listener on ip holds the port a listener on
+// want would: the same address, or every interface, which holds it for any
+// address. A listener on another address holds no port of want's (#7754).
+// An address that can't be read is a holder, so none is left out.
+func addrMatches(ip net.IP, want net.IP) bool {
+	if want == nil || want.IsUnspecified() {
+		return true // any address wanted: every listener on the port holds it
+	}
+	if ip == nil {
+		return true
+	}
+	return ip.Equal(want) || ip.IsUnspecified()
+}
+
+// addrHost is the address a system names, as an IP: 0.0.0.0 and :: (every
+// interface) as they are, "*" as the wildcard lsof writes. A host that
+// isn't an address (a name) is none we can judge, and is any address: a
+// listener is never left out for it.
+func addrHost(host string) net.IP {
+	h := strings.Trim(strings.TrimSpace(host), "[]")
+	if h == "*" {
+		return net.IPv4zero
+	}
+	if h == "" {
+		return nil
+	}
+	return net.ParseIP(h)
+}
 
 // Executable is the path of the program process pid runs, as the system
 // says it: the one it was started from, also when that file has been

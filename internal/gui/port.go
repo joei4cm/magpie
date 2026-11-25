@@ -33,16 +33,17 @@ var portFree = func(addr string) error {
 }
 
 // magpieOnPort says whether a magpie program of this user's listens on
-// port: the one serving the gateway is then this computer's, whose port is
-// set there. Not when the program listening is another one answering for
+// the gateway's address: the one serving the gateway is then this
+// computer's, whose port is set there. A program on the same port number
+// at another address holds no port of ours, and is not the magpie serving
+// it (#7754). Not when the program listening is another one answering for
 // a magpie inside a container (OrbStack Helper, docker-proxy) or none this
 // user can see; when the processes can't be listed at all, it is taken to
 // be one.
-func magpieOnPort(port string) bool {
-	n, _ := strconv.Atoi(port)
+func magpieOnPort() bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	pids, err := proc.ListeningOn(ctx, n)
+	pids, err := proc.ListeningOnAddr(ctx, gateway.ListenAddr())
 	if err != nil {
 		return true
 	}
@@ -95,7 +96,7 @@ func setPort(p int) (portJSON, error) {
 		return portJSON{Port: want}, nil
 	}
 	gw := served.Load()
-	if gw == nil && gateway.Running() && magpieOnPort(gateway.Port()) {
+	if gw == nil && gateway.Running() && magpieOnPort() {
 		return portJSON{}, fmt.Errorf("another magpie serves the gateway at %s: set its port there, or quit it first", gateway.URL())
 	}
 	host := "127.0.0.1"

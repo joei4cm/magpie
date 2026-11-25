@@ -40,6 +40,12 @@ func listenAddr() string {
 	return Addr()
 }
 
+// ListenAddr is where the gateway listens: every interface while it is
+// shared, on its port, else its address. It is the address whose port is
+// ours: a program listening on the same port number at another address
+// holds no port of ours (#7754).
+func ListenAddr() string { return listenAddr() }
+
 // pinnedHost is the host MAGPIE_ADDR names, "" when it isn't set or names
 // every interface (0.0.0.0, ::, or no host).
 func pinnedHost() string {

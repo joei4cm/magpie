@@ -25,10 +25,20 @@ type Holder struct {
 }
 
 // PortHolder is the first process other than this one that this user can
-// see listening on TCP port. false when none is seen, or the read failed:
+// see listening on TCP addr (a host:port). A program listening on the same
+// port number at another address holds no port of ours, and is not the
+// holder of it (#7754). false when none is seen, or the read failed:
 // an unreadable holder is unknown, never "none".
-func PortHolder(ctx context.Context, port int) (Holder, bool) {
-	pids, err := ListeningOn(ctx, port)
+func PortHolder(ctx context.Context, addr string) (Holder, bool) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return Holder{}, false
+	}
+	n, err := strconv.Atoi(port)
+	if err != nil {
+		return Holder{}, false
+	}
+	pids, err := listeningOn(ctx, host, n)
 	if err != nil {
 		return Holder{}, false
 	}

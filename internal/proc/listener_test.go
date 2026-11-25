@@ -1,6 +1,7 @@
 package proc
 
 import (
+	"bufio"
 	"context"
 	"net"
 	"os"
@@ -9,7 +10,9 @@ import (
 	"runtime"
 	"runtime/debug"
 	"slices"
+	"strconv"
 	"testing"
+	"time"
 )
 
 // The process listening on a port is found, with the program it runs: here
@@ -54,6 +57,77 @@ func TestNothingListeningIsNoError(t *testing.T) {
 	if len(pids) != 0 {
 		t.Fatalf("nothing listens on %d, read %v", port, pids)
 	}
+}
+
+// A program listening on the same port number at another address holds no
+// port of ours, and is not the holder of ours: the address is read with
+// the port (#7754 — an Android emulator's qemu beside magpie's gateway
+// was named as the holder of the gateway's port, and the take-over said
+// "not magpie" and left the older magpie running).
+func TestListeningOnAddrSkipsAnotherAddress(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	port := ln.Addr().(*net.TCPAddr).Port
+
+	// a child of the test, listening on the same port number at another
+	// address
+	child := listenAt(t, "127.0.0.2:"+strconv.Itoa(port))
+	if child == 0 {
+		t.Skip("this system has no 127.0.0.2 to listen on")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	pids, err := ListeningOnAddr(ctx, "127.0.0.1:"+strconv.Itoa(port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(pids, os.Getpid()) {
+		t.Fatalf("listening on our address: %v, not this process (%d)", pids, os.Getpid())
+	}
+	if slices.Contains(pids, child) {
+		t.Fatalf("the listener at another address was named as ours: %v", pids)
+	}
+	// the port number alone is both of them
+	all, err := ListeningOn(ctx, port)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(all, child) {
+		t.Fatalf("the child doesn't listen on the port number at all: %v", all)
+	}
+}
+
+// listenAt starts a child of the test listening on addr, and gives its pid:
+// 0 when it couldn't listen there.
+func listenAt(t *testing.T, addr string) int {
+	t.Helper()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(self, "-test.run=^$")
+	cmd.Env = append(os.Environ(), "MAGPIE_PROC_LISTEN="+addr)
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { stdin.Close(); cmd.Process.Kill(); cmd.Wait() })
+	line, _ := bufio.NewReader(out).ReadString('\n')
+	if line != "listening\n" {
+		return 0
+	}
+	return cmd.Process.Pid
 }
 
 func evalPath(p string) string {

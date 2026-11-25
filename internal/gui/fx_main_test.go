@@ -1,6 +1,8 @@
 package gui
 
 import (
+	"fmt"
+	"io"
 	"net"
 	"os"
 	"testing"
@@ -19,6 +21,12 @@ func TestMain(m *testing.M) {
 		fakeOlderGateway(addr)
 		return
 	}
+	// started by TestGatewayTakeOverSkipsAnotherAddress: a program
+	// listening on the same port number at another address
+	if addr := os.Getenv("MAGPIE_TEST_FAKE_LISTEN"); addr != "" {
+		fakeListener(addr)
+		return
+	}
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err == nil {
 		addr := l.Addr().String()
@@ -27,4 +35,17 @@ func TestMain(m *testing.M) {
 		os.Setenv("MAGPIE_NOTES_FEED", "http://"+addr+"/") // no test asks the site for notes
 	}
 	os.Exit(testenv.Run(m))
+}
+
+// fakeListener listens on addr and waits until its stdin closes: a program
+// listening on the same port number at another address, which holds no port
+// of ours (#7754).
+func fakeListener(addr string) {
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		os.Exit(3)
+	}
+	defer ln.Close()
+	fmt.Println("listening")
+	io.Copy(io.Discard, os.Stdin)
 }

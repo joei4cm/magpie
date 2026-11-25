@@ -92,7 +92,7 @@ func ClearHeld() { lastHeld.Store(nil) }
 func NoteHeld() (PortHeld, bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
-	b, ok := whoHolds(ctx, Port(), readHolder, readServes)
+	b, ok := whoHolds(ctx, Port(), ListenAddr(), readHolder, readServes)
 	if !ok {
 		ClearHeld()
 		return b, false
@@ -101,16 +101,18 @@ func NoteHeld() (PortHeld, bool) {
 	return b, true
 }
 
-// whoHolds, with the readers given for the tests.
-func whoHolds(ctx context.Context, port string,
-	holder func(context.Context, int) (proc.Holder, bool),
+// whoHolds, with the readers given for the tests. The holder is read at
+// addr: a program listening on the same port number at another address
+// holds no port of ours (#7754).
+func whoHolds(ctx context.Context, port, addr string,
+	holder func(context.Context, string) (proc.Holder, bool),
 	serves func(context.Context, int) bool) (PortHeld, bool) {
 	n, err := strconv.Atoi(port)
 	if err != nil {
 		return PortHeld{}, false
 	}
 	b := PortHeld{Port: port}
-	if h, ok := holder(ctx, n); ok {
+	if h, ok := holder(ctx, addr); ok {
 		b.Name, b.PID, b.Path = h.Name, h.PID, h.Path
 		b.Tailscale = h.IsTailscale()
 		b.Own = !b.Tailscale && readOwn(h)

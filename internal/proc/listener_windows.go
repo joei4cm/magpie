@@ -3,35 +3,60 @@ package proc
 import (
 	"context"
 	"errors"
+	"net"
 	"strconv"
 	"strings"
 
 	"golang.org/x/sys/windows"
 )
 
-// listeningOn asks Get-NetTCPConnection, which names each listener's owner.
+// listeningOn asks Get-NetTCPConnection, which names each listener's owner
+// and the address it listens on. Only the listeners on the address wanted
+// (or on every interface, which holds the port for any address) are read:
+// a program listening on the same port number at another address holds no
+// port of ours (#7754).
 // When nothing listens the cmdlet fails with ObjectNotFound, and with
 // -ErrorAction SilentlyContinue PowerShell still exits 1 for it, so a port
 // nobody holds read as an error and a take-over waited for the older
 // magpie's port to be let go until it said "stuck" (#2231). That one
 // failure is no listener, as lsof and /proc say it; any other failure, or
 // a PowerShell cut short, is still an error.
-func listeningOn(ctx context.Context, port int) ([]int, error) {
+func listeningOn(ctx context.Context, host string, port int) ([]int, error) {
 	out, err := CommandContext(ctx, "powershell", "-NoProfile", "-NonInteractive", "-Command",
-		`try { Get-NetTCPConnection -State Listen -LocalPort `+strconv.Itoa(port)+` -ErrorAction Stop | ForEach-Object { $_.OwningProcess } } `+
+		`try { Get-NetTCPConnection -State Listen -LocalPort `+strconv.Itoa(port)+` -ErrorAction Stop | ForEach-Object { "$($_.LocalAddress)|$($_.OwningProcess)" } } `+
 			`catch { if ($_.CategoryInfo.Category -eq 'ObjectNotFound') { exit 0 }; [Console]::Error.WriteLine($_); exit 1 }`).Output()
 	if err != nil {
 		return nil, err
 	}
+	want := addrHost(host)
+	return pidsFromNetTCP(string(out), want), nil
+}
+
+// pidsFromNetTCP reads what Get-NetTCPConnection said: the address each
+// listener is on and the process that holds it, and gives the ids of those
+// on the address want holds — the same address, or every interface, which
+// holds the port for any address.
+func pidsFromNetTCP(out string, want net.IP) []int {
 	var ps []int
 	seen := map[int]bool{}
-	for _, l := range strings.Fields(string(out)) {
-		if n, err := strconv.Atoi(l); err == nil && n > 0 && !seen[n] {
+	for _, l := range strings.Fields(out) {
+		addr, pid, ok := strings.Cut(l, "|")
+		if !ok {
+			continue
+		}
+		n, err := strconv.Atoi(pid)
+		if err != nil || n <= 0 {
+			continue
+		}
+		if !addrMatches(addrHost(addr), want) {
+			continue
+		}
+		if !seen[n] {
 			seen[n] = true
 			ps = append(ps, n)
 		}
 	}
-	return ps, nil
+	return ps
 }
 
 func executable(pid int) (string, error) {

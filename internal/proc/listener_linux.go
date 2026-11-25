@@ -3,6 +3,7 @@ package proc
 import (
 	"context"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -11,8 +12,11 @@ import (
 
 // listeningOn reads /proc: the listening sockets on port from
 // /proc/net/tcp and tcp6, then the processes holding them, among those
-// whose descriptors this user may read.
-func listeningOn(ctx context.Context, port int) ([]int, error) {
+// whose descriptors this user may read. Only the sockets on host (or on
+// every interface) are read when host names one: a socket on another
+// address holds no port of host's (#7754).
+func listeningOn(ctx context.Context, host string, port int) ([]int, error) {
+	want := addrHost(host)
 	inodes := map[string]bool{}
 	read := false
 	for _, f := range []string{"/proc/net/tcp", "/proc/net/tcp6"} {
@@ -21,7 +25,7 @@ func listeningOn(ctx context.Context, port int) ([]int, error) {
 			continue
 		}
 		read = true
-		for k := range listenInodes(string(b), port) {
+		for k := range listenInodes(string(b), port, want) {
 			inodes[k] = true
 		}
 	}
@@ -60,13 +64,20 @@ func listeningOn(ctx context.Context, port int) ([]int, error) {
 }
 
 // listenInodes are the inodes of the sockets listening (st 0A) on port in
-// a /proc/net/tcp table.
-func listenInodes(table string, port int) map[string]bool {
+// a /proc/net/tcp table, and on the address want when it names one.
+func listenInodes(table string, port int, want net.IP) map[string]bool {
 	out := map[string]bool{}
-	want := fmt.Sprintf(":%04X", port)
+	wantPort := fmt.Sprintf("%04X", port)
 	for _, l := range strings.Split(table, "\n")[1:] {
 		f := strings.Fields(l)
-		if len(f) < 10 || f[3] != "0A" || !strings.HasSuffix(strings.ToUpper(f[1]), want) {
+		if len(f) < 10 || f[3] != "0A" {
+			continue
+		}
+		addr, p, ok := strings.Cut(f[1], ":")
+		if !ok || !strings.EqualFold(p, wantPort) {
+			continue
+		}
+		if !addrMatches(procAddr(addr), want) {
 			continue
 		}
 		if f[9] != "0" {
@@ -74,6 +85,30 @@ func listenInodes(table string, port int) map[string]bool {
 		}
 	}
 	return out
+}
+
+// procAddr is the address a /proc/net/tcp table names in hex: the bytes
+// the kernel wrote, each word the little end first.
+func procAddr(hex string) net.IP {
+	switch len(hex) {
+	case 8: // IPv4: one word
+		w, err := strconv.ParseUint(hex, 16, 32)
+		if err != nil {
+			return nil
+		}
+		return net.IPv4(byte(w), byte(w>>8), byte(w>>16), byte(w>>24)).To4()
+	case 32: // IPv6: four words
+		b := make([]byte, 16)
+		for i := 0; i < 4; i++ {
+			w, err := strconv.ParseUint(hex[i*8:i*8+8], 16, 32)
+			if err != nil {
+				return nil
+			}
+			b[i*4], b[i*4+1], b[i*4+2], b[i*4+3] = byte(w), byte(w>>8), byte(w>>16), byte(w>>24)
+		}
+		return net.IP(b)
+	}
+	return nil
 }
 
 func executable(pid int) (string, error) {
