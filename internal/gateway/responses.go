@@ -125,7 +125,11 @@ func customDescription(t rTool) string {
 }
 
 // customInput is the free-form input of a call the model made to a custom
-// tool offered as a function: its input argument, else what it gave.
+// tool offered as a function: its input argument, else what it gave. When
+// the arguments aren't a string JSON reads — a model writes a regex's \d
+// or a Windows path's \Users into it as they are (#7753) — they're read
+// as the model meant them: what a customStream over the whole of them
+// gives, before falling back to the arguments as they came.
 func customInput(args string) string {
 	var a struct {
 		Input *string `json:"input"`
@@ -136,6 +140,10 @@ func customInput(args string) string {
 	var str string
 	if decodeJSON([]byte(args), &str) == nil {
 		return str
+	}
+	var s customStream
+	if in := s.feed(args); s.in {
+		return in + s.finish()
 	}
 	return args
 }

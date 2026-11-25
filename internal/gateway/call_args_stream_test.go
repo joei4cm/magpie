@@ -167,6 +167,20 @@ func TestCustomInputStreams(t *testing.T) {
 		{`{ "input" : "spaced" }`, "spaced"},
 		{`"a lone string"`, "a lone string"},
 		{`{"input":"lone \ud83d half"}`, "lone \ufffd half"},
+		// saiswj (#7753): what a model writes into the input that no JSON
+		// string holds \u2014 an escape JSON doesn't define, a control
+		// character, a " that ends nothing \u2014 is kept as written, in the
+		// stream and in the finished item alike
+		{`{"input":"rg -n -o -I '\d+' notes.txt"}`, `rg -n -o -I '\d+' notes.txt`},
+		{`{"input":"a\.b \w+ \U{1234} \x41"}`, `a\.b \w+ \U{1234} \x41`},
+		{"{\"input\":\"ls -Filter \\\"*.md\\\" C:\\Users\\a\"}", `ls -Filter "*.md" C:\Users\a`},
+		{"{\"input\":\"tab\tand a\nnewline\"}", "tab\tand a\nnewline"},
+		{`{"input":"q({search_query:"go generics"})"}`, `q({search_query:"go generics"})`},
+		{`{"input":"say "hi" twice"}`, `say "hi" twice`},
+		{`{"input":"tail " , "other":1}`, "tail "},
+		{`{"input":"ends with a quote""}`, `ends with a quote"`},
+		{`{"input":"back\\slash"}`, `back\slash`},
+		{`{"input":"kept \"quoted\" too"}`, `kept "quoted" too`},
 		{`{"input":5}`, ""},
 		{`{"other":"x"}`, ""},
 		{`not json`, ""},
@@ -183,6 +197,27 @@ func TestCustomInputStreams(t *testing.T) {
 			if c.want != "" && customInput(c.args) != c.want {
 				t.Errorf("%s: customInput %q", c.args, customInput(c.args))
 			}
+		}
+	}
+}
+
+// customInput gives the input the finished item carries. What no JSON
+// reads — the arguments as they came when there is no input string in
+// them — is still the answer, and what the stream held for a piece that
+// never came (the arguments cut mid-input) is given once they're whole.
+func TestCustomInputReadsTheWholeArguments(t *testing.T) {
+	for _, c := range []struct{ args, want string }{
+		{`{"input":"rg -n -o -I '\d+' notes.txt"}`, `rg -n -o -I '\d+' notes.txt`},
+		{`{"input":"q({search_query:"go generics"})"}`, `q({search_query:"go generics"})`},
+		{`{"input":"cut off`, `cut off`},
+		{`{"input":"trailing escape \`, `trailing escape \`},
+		{`{"input":"x\`, `x\`},
+		{`{"input":5}`, `{"input":5}`},
+		{`{"other":"x"}`, `{"other":"x"}`},
+		{`not json`, `not json`},
+	} {
+		if got := customInput(c.args); got != c.want {
+			t.Errorf("%s: customInput %q, want %q", c.args, got, c.want)
 		}
 	}
 }

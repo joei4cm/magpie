@@ -2,7 +2,8 @@ package gateway
 
 import (
 	"encoding/json"
-	"strconv"
+	"unicode"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/yetone/magpie/internal/lazyre"
@@ -73,8 +74,17 @@ func customIn(v any) bool {
 // a lone JSON string), unescaped, as the custom_tool_call_input deltas a
 // client reads while the model writes a patch. What can't be read yet (an
 // escape or a character cut off) waits for the next piece. The finished
-// item's input is still customInput's of the whole arguments; arguments
-// of another shape stream nothing.
+// item's input is customInput's of the whole arguments; arguments of
+// another shape stream nothing.
+//
+// The input is read as the model meant it, not as strict JSON (#7753,
+// saiswj): a model writing a regex or a Windows path puts \d, \., \U in
+// the string and a raw tab or an unescaped " in it, and decoding with
+// json.Unmarshal gave up at the first of them — the stream went quiet for
+// the rest of the call. take keeps an escape JSON doesn't define and a
+// control character as written, decodes the escapes JSON does, and ends
+// the input at a " only when what follows it (after spaces) is , or } —
+// or the arguments' end once finish reads them whole.
 type customStream struct {
 	pend  []byte // of the input string, read and not given yet
 	depth int
@@ -86,6 +96,7 @@ type customStream struct {
 	last  string // the last depth-1 key
 	value bool   // the depth-1 value next is the input's
 	in    bool   // in the input string
+	fin   bool   // the arguments are whole (finish): nothing is waited on
 	over  bool   // the input is given, or there is none
 }
 
@@ -153,6 +164,14 @@ func (c *customStream) feed(s string) string {
 	return ""
 }
 
+// finish gives what is left of the input once the arguments are whole:
+// what take was holding for a next piece — a cut escape or character —
+// is read as written, and a " spaces alone follow ends the string.
+func (c *customStream) finish() string {
+	c.fin = true
+	return c.take()
+}
+
 // take unescapes what can be read of the input string so far, up to its
 // closing quote.
 func (c *customStream) take() string {
@@ -161,26 +180,80 @@ scan:
 	for n < len(c.pend) {
 		switch c.pend[n] {
 		case '"':
-			end = true
-			break scan
-		case '\\':
+			// ends the input only at the arguments' own closing: , a key's
+			// " follows, or } the arguments end with, after spaces (a " in
+			// the input stands before a ) too: q({search_query:"go
+			// generics"}) — #7753). Any other " is the input's own. At the
+			// cut either way waits for what follows it.
+			i := n + 1
+			for i < len(c.pend) && spaceByte(c.pend[i]) {
+				i++
+			}
+			if i == len(c.pend) {
+				if c.fin {
+					end = true
+				}
+				break scan
+			}
+			j := i + 1
+			for j < len(c.pend) && spaceByte(c.pend[j]) {
+				j++
+			}
 			switch {
-			case n+1 >= len(c.pend):
-				break scan
-			case c.pend[n+1] != 'u':
-				n += 2
-			case n+6 > len(c.pend):
-				break scan
-			case !highSurrogate(c.pend[n+2 : n+6]):
-				n += 6
-			case n+8 > len(c.pend):
-				break scan
-			case c.pend[n+6] != '\\' || c.pend[n+7] != 'u':
-				n += 6 // a lone half, read as JSON reads it
-			case n+12 > len(c.pend):
-				break scan // the low half is cut off
+			case c.pend[i] == ',' && j < len(c.pend) && c.pend[j] == '"':
+				end = true // ," a key after: the string closed
+			case c.pend[i] == ',' && j == len(c.pend) && c.fin:
+				end = true // the arguments ended on the ,
+			case c.pend[i] == '}' && j == len(c.pend) && c.fin:
+				end = true // } the arguments end with
+			case j == len(c.pend) && (c.pend[i] == ',' || c.pend[i] == '}'):
+				break scan // at the cut: wait whether the arguments end
 			default:
-				n += 12
+				n++
+			}
+			if end {
+				break scan
+			}
+		case '\\':
+			if n+1 >= len(c.pend) {
+				if c.fin {
+					n++
+					continue
+				}
+				break scan
+			}
+			if c.pend[n+1] != 'u' {
+				n += 2 // read as JSON reads it, or kept as written
+				continue
+			}
+			if n+6 > len(c.pend) {
+				if c.fin {
+					n += 2
+					continue
+				}
+				break scan
+			}
+			hi := hex4(c.pend[n:])
+			switch {
+			case hi < 0:
+				n += 2 // \u that isn't hex: kept as written
+			case hi < 0xD800 || hi >= 0xDC00:
+				n += 6 // no surrogate's first half: whole on its own
+			default:
+				// a pair's first half: the second must land in the same
+				// piece it is given in, so it waits for a cut pair
+				if n+12 > len(c.pend) {
+					if c.fin {
+						n += 6
+						continue
+					}
+					break scan
+				}
+				if lo := hex4(c.pend[n+6:]); lo >= 0xDC00 && lo < 0xE000 {
+					n += 12 // the pair whole
+				} else {
+					n += 6 // a lone half, read as JSON reads it
+				}
 			}
 		default:
 			n++
@@ -190,11 +263,7 @@ scan:
 	for k := 0; k < utf8.UTFMax-1 && n > 0 && !end && !utf8.Valid(c.pend[:n]); k++ {
 		n--
 	}
-	var text string
-	if json.Unmarshal(append(append([]byte{'"'}, c.pend[:n]...), '"'), &text) != nil {
-		c.over = true // not a string JSON reads: the finished item says it
-		return ""
-	}
+	text := unescapeJSONString(c.pend[:n])
 	c.pend = c.pend[n:]
 	if end {
 		c.over, c.pend = true, nil
@@ -202,9 +271,67 @@ scan:
 	return text
 }
 
-// highSurrogate is whether the four hex digits of a \u escape are the
-// first half of a pair.
-func highSurrogate(hex []byte) bool {
-	r, err := strconv.ParseUint(string(hex), 16, 16)
-	return err == nil && r >= 0xD800 && r < 0xDC00
+// spaceByte is a byte JSON lets between tokens.
+func spaceByte(b byte) bool { return b == ' ' || b == '\t' || b == '\n' || b == '\r' }
+
+// unescapeJSONString is the text of a JSON string's raw bytes, read as the
+// model meant them rather than as json.Unmarshal reads them: the escapes
+// JSON defines are decoded, and an escape it doesn't (\d, \., \U) and a
+// control character are kept as written (#7753). A lone surrogate half is
+// the replacement character, as Go decodes it.
+func unescapeJSONString(raw []byte) string {
+	var out []byte
+	for i := 0; i < len(raw); {
+		b := raw[i]
+		if b != '\\' {
+			out = append(out, b)
+			i++
+			continue
+		}
+		if i+1 >= len(raw) {
+			out = append(out, b)
+			break
+		}
+		switch e := raw[i+1]; e {
+		case '"', '\\', '/':
+			out = append(out, e)
+			i += 2
+		case 'b':
+			out = append(out, '\b')
+			i += 2
+		case 'f':
+			out = append(out, '\f')
+			i += 2
+		case 'n':
+			out = append(out, '\n')
+			i += 2
+		case 'r':
+			out = append(out, '\r')
+			i += 2
+		case 't':
+			out = append(out, '\t')
+			i += 2
+		case 'u':
+			rr := hex4(raw[i:])
+			if rr < 0 {
+				out = append(out, b, e)
+				i += 2
+				continue
+			}
+			i += 6
+			if utf16.IsSurrogate(rr) {
+				if dec := utf16.DecodeRune(rr, hex4(raw[i:])); dec != unicode.ReplacementChar {
+					out = utf8.AppendRune(out, dec)
+					i += 6
+					continue
+				}
+				rr = unicode.ReplacementChar // a lone half, as Go decodes it
+			}
+			out = utf8.AppendRune(out, rr)
+		default:
+			out = append(out, b, e) // an escape JSON doesn't define, as written
+			i += 2
+		}
+	}
+	return string(out)
 }
