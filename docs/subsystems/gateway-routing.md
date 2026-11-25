@@ -2745,7 +2745,14 @@ as `AutoVision` ranks them (`seersRanked`, the ranking `autoVision` takes
 its first from), passing over the models already asked and any that
 turned an image away (`sightRefused`). Up to `visionTries` (3) models are
 asked, within `visionWaitMost` all told (each try is given what is left,
-`askVisionWith`'s `most`). A model out of its allowance is not asked in
+`askVisionWith`'s `most`), and each try has `visionTimeout` of its own
+from when its request goes out (`sideDeadline`,
+[`side_deadline.go`](../../internal/gateway/side_deadline.go)). An HTTP
+provider's write says that moment. A Claude account's is said when its
+turn is written to its Claude Code run's input (`tellTurn`), which is
+no HTTP request: until it was, only the whole wait ended a description
+asked of one, which Image recognition's own pick takes before a keyed
+model (#7675). A model out of its allowance is not asked in
 another's place: `seersRanked` puts those last, so the first being out
 means every one is. A request whose context ended (the agent canceled it)
 asks no other.
@@ -2795,7 +2802,9 @@ Covered by `TestPickedDescriberThatFailsGivesWayToTheNextThatSees`,
 `TestNoDescriberAnswersNamesEach`,
 `TestPickedDescriberThatAnswersIsTheOnlyOneAsked`,
 `TestCanceledDescriptionAsksNoOther`
-([`vision_fallback_test.go`](../../internal/gateway/vision_fallback_test.go))
+([`vision_fallback_test.go`](../../internal/gateway/vision_fallback_test.go)),
+`TestClaudeDescriberKeepsItsTryLimit`
+([`vision_claude_wait_test.go`](../../internal/gateway/vision_claude_wait_test.go))
 and `vision-instead.test.cjs`.
 
 ## A description is no one request's

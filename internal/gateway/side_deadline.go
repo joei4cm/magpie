@@ -31,20 +31,26 @@ func (e sideTimedOut) Error() string {
 // whole left a reasoning model describing a dense screenshot only what the
 // queue and the pauses hadn't spent, and the image's turn failed (#2318).
 // The context's cause is a sideTimedOut once either limit ends it.
+//
+// The limit of a try starts when its request goes out, which an HTTP
+// write says to the context's client trace. A request that goes out some
+// other way, a Claude Code run told its turn on its input, is said so by
+// its sender (sideWrote).
 func sideDeadline(ctx context.Context, what string, d, most time.Duration) (context.Context, context.CancelFunc) {
 	ctx, cancel := context.WithCancelCause(ctx)
 	whole := time.AfterFunc(most, func() { cancel(sideTimedOut{what, most}) })
 	var mu sync.Mutex
 	var try *time.Timer
-	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
-		WroteRequest: func(httptrace.WroteRequestInfo) {
-			mu.Lock()
-			defer mu.Unlock()
-			if try != nil {
-				try.Stop()
-			}
-			try = time.AfterFunc(d, func() { cancel(sideTimedOut{what, d}) })
-		}})
+	wentOut := func() {
+		mu.Lock()
+		defer mu.Unlock()
+		if try != nil {
+			try.Stop()
+		}
+		try = time.AfterFunc(d, func() { cancel(sideTimedOut{what, d}) })
+	}
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{WroteRequest: func(httptrace.WroteRequestInfo) { wentOut() }})
+	ctx = context.WithValue(ctx, sideWentOut{}, wentOut)
 	return ctx, func() {
 		whole.Stop()
 		mu.Lock()
@@ -53,6 +59,24 @@ func sideDeadline(ctx context.Context, what string, d, most time.Duration) (cont
 		}
 		mu.Unlock()
 		cancel(context.Canceled)
+	}
+}
+
+// sideWentOut holds sideDeadline's own WroteRequest in the context of a
+// side call, for a request that goes out by no HTTP write.
+type sideWentOut struct{}
+
+// sideWrote says the side call's request went out to its vendor: the try's
+// own limit starts here, as it does for a request an http.Transport wrote.
+// For a turn handed to a Claude Code run (subscriptionRun.tellTurn), which
+// writes no HTTP request: before, only the whole wait bounded a description
+// or a search asked of a Claude account (#7675). Only sideDeadline is told:
+// the usage record's and the Routing row's split of a request magpie's
+// client didn't write stays as it was (sentBy). Nothing, for a context
+// that is no side call's.
+func sideWrote(ctx context.Context) {
+	if wentOut, ok := ctx.Value(sideWentOut{}).(func()); ok {
+		wentOut()
 	}
 }
 

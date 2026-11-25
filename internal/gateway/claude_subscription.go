@@ -1518,7 +1518,7 @@ func (b *subscriptionBridge) startRun(ctx context.Context, req *Request, model, 
 		run.mu.Unlock()
 	}
 	line, _ := json.Marshal(map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": prompt}})
-	if err := run.tell(line); err != nil {
+	if err := run.tellTurn(ctx, line); err != nil {
 		run.abort()
 		return nil, nil, err
 	}
@@ -2074,7 +2074,7 @@ func (r *subscriptionRun) released() {
 
 // resume hands a conversation's next turn to the run that had its last
 // one, when one is waiting: the user's messages since, and nothing else.
-func (b *subscriptionBridge) resume(req *Request, owner string) (*subscriptionRun, <-chan Event) {
+func (b *subscriptionBridge) resume(ctx context.Context, req *Request, owner string) (*subscriptionRun, <-chan Event) {
 	key, since := nextTurn(req, owner)
 	if key == "" {
 		return nil, nil
@@ -2209,7 +2209,7 @@ func (b *subscriptionBridge) resume(req *Request, owner string) (*subscriptionRu
 			return nil, nil
 		}
 	}
-	if err := run.tell(line); err != nil {
+	if err := run.tellTurn(ctx, line); err != nil {
 		run.abortFor("it could not be told the next turn: " + err.Error())
 		return nil, nil
 	}
@@ -6987,6 +6987,21 @@ func (r *subscriptionRun) tell(line []byte) error {
 	return r.whyEnded()
 }
 
+// tellTurn is tell for the turn a request hands its run, on a run started
+// for it or a kept one: once Claude Code's input has the turn, the request
+// is out, and a side call's own limit starts there (sideWrote), as an HTTP
+// provider's does when its request is written. The bridge writes no HTTP
+// request, so a description or a search asked of a Claude account had only
+// the whole wait (#7675). Only the turn: what a run is told beside it (its
+// effort, a control request) is no request going out.
+func (r *subscriptionRun) tellTurn(ctx context.Context, line []byte) error {
+	if err := r.tell(line); err != nil {
+		return err
+	}
+	sideWrote(ctx)
+	return nil
+}
+
 // whyEnded says how the run's Claude Code ended, or that magpie ended it,
 // and the last it wrote to stderr.
 func (r *subscriptionRun) whyEnded() error {
@@ -7462,7 +7477,7 @@ func (s *Server) serveClaudeSubscription(w http.ResponseWriter, r *http.Request,
 	}
 	start := func(ctx context.Context, req *Request) (*subscriptionRun, <-chan Event, error) {
 		ctx = p.Via(ctx) // the account's own proxy, its CLI run's too
-		if run, events := s.subscription.resume(req, owner); run != nil {
+		if run, events := s.subscription.resume(ctx, req, owner); run != nil {
 			return run, events, nil
 		}
 		// a run let go past idleMost left its session for this turn, or

@@ -1386,6 +1386,22 @@ exit status and the end of its stderr (`endedBefore`), as one that ends
 before it reads its input is (`whyEnded`). The tool-results path and
 `resume` already start a new run when the one they found has ended.
 
+Both ways a request hands a run its turn, `startRun` on a new run and
+`resume` on one kept, write it with `tellTurn`: once Claude Code's input
+has the turn the request has gone out, and a side call's own limit starts
+there (`sideWrote`, [`side_deadline.go`](../../internal/gateway/side_deadline.go)).
+An image's description or a search magpie asks through the gateway has
+`visionTimeout` or `searchTimeout` for each try from when its request
+goes out, which an HTTP provider's write says and a run's input line
+didn't: only the whole wait (`visionWaitMost`, `searchWaitMost`) bounded
+one asked of a Claude account, which `seersRankedHeld` puts before every
+keyed model, so a client with a 300s idle timeout canceled and retried
+before the 502 came at ten minutes (#7675,
+`TestClaudeDescriberKeepsItsTryLimit`). Only that limit is told: the
+usage record and the Routing row still say Claude Code sent the request
+itself (`sentBy`), with no split of its time. What a run is told beside a
+turn, its effort and a control request, is no request going out.
+
 A Claude Code whose output ends after its reply began (a `KStart` on the
 segment) and before the reply ended (its stop, a refusal, a result or an
 error) exited mid-reply: only the `message_start`, or part of the text,
