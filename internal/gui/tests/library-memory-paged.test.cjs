@@ -94,6 +94,9 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         const rows = page.locator(`${view} .lib-mems .lib-mem`);
         const next = page.locator(`${view} .lib-memnext`);
         await rows.first().waitFor();
+        // fits() reads geometry: fonts still arriving can move a control a
+        // pixel past the edge the assert allows (#7735's class, here)
+        await page.evaluate(() => document.fonts.ready);
         const drawn = () => page.evaluate(() => document.querySelectorAll("#view-library .lib-mems .lib-mem").length);
         const count = (n) => page.waitForFunction((n) => document.querySelectorAll("#view-library .lib-mems .lib-mem").length === n, n);
         const fits = async () => {

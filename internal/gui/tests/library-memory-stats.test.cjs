@@ -119,6 +119,10 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await page.locator('button[data-view="library"]').click();
         const card = page.locator(`${view} .lib-memstats:not(.wait)`);
         await card.waitFor();
+        // the tiles' and chart's boxes are measured below: fonts still
+        // arriving can move a control a pixel past the edge the assert
+        // allows (#7735's class, here)
+        await page.evaluate(() => document.fonts.ready);
         assert.deepEqual(asked, ["7"]);
 
         // four tiles, in order, named in the reader's language, above the switches

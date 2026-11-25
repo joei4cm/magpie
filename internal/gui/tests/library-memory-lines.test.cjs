@@ -84,11 +84,40 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         const row = page.locator(`${view} .lib-mems .lib-mem[data-id="a1"]`);
         await row.waitFor();
         const name = row.locator(".who .name");
-        const lineH = await name.evaluate((e) => parseFloat(getComputedStyle(e).lineHeight) || parseFloat(getComputedStyle(e).fontSize) * 1.3);
+        // each height is read once the page shows the state it checks, not
+        // on the first frame the row shows in: beside the other memory
+        // files, under load, that frame can still carry an earlier layout
+        // (fonts or the row's styles arriving), and the folded name then
+        // measures over a line (#7735)
+        await page.evaluate(() => document.fonts.ready);
+        const sel = `${view} .lib-mems .lib-mem[data-id="a1"] .who .name`;
+        // the height is read as a number of lines, against the line
+        // height of the same moment: a font that settles after the row
+        // shows moves the line height too, and a height measured in
+        // pixels against an earlier line height is then read as lines it
+        // never took
+        const lines = async (lo, hi) => {
+          try {
+            await page.waitForFunction(([s, lo, hi]) => {
+              const e = document.querySelector(s);
+              if (!e) return false;
+              const cs = getComputedStyle(e);
+              const lh = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.3;
+              if (!(lh > 0)) return false;
+              const n = e.getBoundingClientRect().height / lh;
+              return n >= lo && n < hi;
+            }, [sel, lo, hi]);
+          } catch {}
+          return name.evaluate((e) => {
+            const cs = getComputedStyle(e);
+            const lh = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.3;
+            return lh > 0 ? e.getBoundingClientRect().height / lh : 0;
+          });
+        };
 
         // folded: the first line and an ellipsis, on one line
         assert.equal(await name.textContent(), "Release steps: …");
-        assert((await name.evaluate((e) => e.getBoundingClientRect().height)) < lineH * 1.5, "the folded row is more than a line");
+        assert((await lines(0, 1.5)) < 1.5, "the folded row is more than a line");
         // a suggestion folds the same way
         assert.equal(await page.locator(`${view} .lib-memsugg [data-sugg="skill:a1"] .name`).textContent(), "Release steps: …");
 
@@ -98,7 +127,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await ta.waitFor();
         assert.equal(await name.textContent(), STEPS);
         assert.equal(await name.evaluate((e) => getComputedStyle(e).whiteSpace), "pre-wrap");
-        assert((await name.evaluate((e) => e.getBoundingClientRect().height)) >= lineH * 3.5, "the open row ran its lines together");
+        assert((await lines(3.5, Infinity)) >= 3.5, "the open row ran its lines together");
         assert.equal(await ta.inputValue(), STEPS);
 
         // a line added in the editor is saved with its break
