@@ -81,7 +81,8 @@ func (a *Agent) renameFoundGroups() bool {
 // listed now, in it as the group's auto/<model>: its prefix (magpie/), an
 // effort or [1m] after the id, and the agent's own suffix kept. ok is
 // false when v names no such group, one magpie has no group for now, or
-// the group as it is listed already.
+// the group as it is listed already — or when v is a list of models, which
+// holds none of it alone.
 func (a *Agent) publicValue(v string) (string, bool) {
 	model, suffix, one := a.split(v)
 	if !one {
@@ -95,6 +96,16 @@ func (a *Agent) publicValue(v string) (string, bool) {
 		return v, false
 	}
 	ref := model[i:]
+	// a field whose value is a list of models (Kimi Code's subagent pool,
+	// one a line) is several models, none of them this one's: the group's
+	// id ends at the line break and what follows is another line's own
+	// model, never part of it. Only a ref that runs to the end of the
+	// value is moved; a prefix of a line-ending ref would take the lines
+	// after it into what the group is renamed to and drop them (#7659,
+	// lilongsky).
+	if strings.ContainsAny(ref, "\r\n") {
+		return v, false
+	}
 	pub := provider.PublicRef(ref)
 	if pub == ref {
 		return v, false
