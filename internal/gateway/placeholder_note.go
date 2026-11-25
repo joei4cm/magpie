@@ -167,6 +167,18 @@ func isSystemRole(m gjson.Result) bool {
 	return role == "system" || role == "developer"
 }
 
+func isResponsesModelItem(it gjson.Result) bool {
+	typ := it.Get("type").String()
+	return typ == "reasoning" ||
+		((typ == "message" || typ == "") && it.Get("role").String() == "assistant") ||
+		strings.HasSuffix(typ, "_call")
+}
+
+func isResponsesToolOutput(it gjson.Result) bool {
+	typ := it.Get("type").String()
+	return strings.HasSuffix(typ, "_call_output") || typ == "tool_search_output"
+}
+
 func withNoteResponses(body []byte) []byte {
 	in := gjson.GetBytes(body, "input")
 	dev := noteJSON(map[string]any{"type": "message", "role": "developer", "content": []any{map[string]any{"type": "input_text", "text": placeholderNote}}})
@@ -185,8 +197,14 @@ func withNoteResponses(body []byte) []byte {
 	if i < 0 {
 		return body
 	}
+	// keep an assistant turn (reasoning, assistant message, tool calls) whole
+	if isResponsesModelItem(items[i]) {
+		for i+1 < len(items) && isResponsesModelItem(items[i+1]) {
+			i++
+		}
+	}
 	// after the outputs beside it: a call's run of outputs stays whole
-	for i+1 < len(items) && strings.HasSuffix(items[i+1].Get("type").String(), "_call_output") {
+	for i+1 < len(items) && isResponsesToolOutput(items[i+1]) {
 		i++
 	}
 	last := gjson.GetBytes(body, "input."+strconv.Itoa(i))

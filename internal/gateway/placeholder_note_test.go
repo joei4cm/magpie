@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -184,5 +185,97 @@ func TestMaskedRequestTold(t *testing.T) {
 	b3 := sent(`{"model":"fake/m1","max_tokens":10,"system":"Be brief.","messages":[{"role":"user","content":"hello"}]}`)
 	if strings.Contains(string(b3), placeholderNote) || gjson.GetBytes(b3, "system").String() != "Be brief." {
 		t.Fatalf("told with nothing masked: %s", b3)
+	}
+}
+
+// shelken's case (#7692): a placeholder's earliest item inside an
+// assistant turn (a reasoning, the first of parallel calls, a
+// tool_search_call) put the developer note mid-turn, which Responses →
+// Anthropic makes a user message of, splitting the turn into
+// assistant → user → assistant and breaking history_mismatch on the
+// client. The note now goes after the whole turn's tool exchange.
+func TestPlaceholderNoteResponsesDoesNotSplitAssistantTurn(t *testing.T) {
+	const ph = "{{SECRET_abcdefgh}}"
+	// Sealed Claude thinking block so parseResponses + buildAnthropic emits an
+	// Anthropic thinking block (otherwise a plain summary-only reasoning item is
+	// dropped during Anthropic translation).
+	const sealed = "magpie-claude1:eyJ0eXBlIjoidGhpbmtpbmciLCJ0aGlua2luZyI6InRoIiwic2lnbmF0dXJlIjoic2lnIn0="
+
+	cases := []struct {
+		name      string
+		body      string
+		wantIndex int
+		wantMsgs  int
+	}{
+		{
+			name: "reasoning followed by function_call and output",
+			body: `{"model":"m","input":[` +
+				`{"type":"message","role":"user","content":[{"type":"input_text","text":"open"}]},` +
+				`{"type":"reasoning","id":"rs_1","summary":[{"type":"summary_text","text":"saw ` + ph + `"}],"encrypted_content":"` + sealed + `"},` +
+				`{"type":"function_call","call_id":"c1","name":"read","arguments":"{}"},` +
+				`{"type":"function_call_output","call_id":"c1","output":"ok"}` +
+				`]}`,
+			wantIndex: 4,
+			wantMsgs:  3,
+		},
+		{
+			name: "parallel function_calls with placeholder in first call",
+			body: `{"model":"m","input":[` +
+				`{"type":"message","role":"user","content":[{"type":"input_text","text":"open"}]},` +
+				`{"type":"function_call","call_id":"c1","name":"read","arguments":"{\"k\":\"` + ph + `\"}"},` +
+				`{"type":"function_call","call_id":"c2","name":"read","arguments":"{}"},` +
+				`{"type":"function_call_output","call_id":"c1","output":"ok1"},` +
+				`{"type":"function_call_output","call_id":"c2","output":"ok2"}` +
+				`]}`,
+			wantIndex: 5,
+			wantMsgs:  3,
+		},
+		{
+			name: "reasoning followed by assistant message and next user turn",
+			body: `{"model":"m","input":[` +
+				`{"type":"message","role":"user","content":[{"type":"input_text","text":"open"}]},` +
+				`{"type":"reasoning","id":"rs_1","summary":[{"type":"summary_text","text":"saw ` + ph + `"}],"encrypted_content":"` + sealed + `"},` +
+				`{"role":"assistant","content":[{"type":"output_text","text":"done"}]},` +
+				`{"type":"message","role":"user","content":[{"type":"input_text","text":"next"}]}` +
+				`]}`,
+			wantIndex: 3,
+			wantMsgs:  3,
+		},
+		{
+			name: "tool_search_call followed by tool_search_output",
+			body: `{"model":"m","input":[` +
+				`{"type":"message","role":"user","content":[{"type":"input_text","text":"open"}]},` +
+				`{"type":"tool_search_call","call_id":"ts1","arguments":{"query":"` + ph + `"}},` +
+				`{"type":"tool_search_output","call_id":"ts1","tools":[]}` +
+				`]}`,
+			wantIndex: 3,
+			wantMsgs:  3,
+		},
+	}
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			out := withPlaceholderNote(provider.Responses, []byte(c.body))
+			notePath := "input." + strconv.Itoa(c.wantIndex) + ".content.0.text"
+			if got := gjson.GetBytes(out, notePath).String(); got != placeholderNote {
+				t.Fatalf("note not at %s (got %q):\n%s", notePath, got, out)
+			}
+			req, err := parseResponses(out)
+			if err != nil {
+				t.Fatalf("parseResponses: %v", err)
+			}
+			anth := buildAnthropic(req, "m")
+			var parsed struct {
+				Messages []struct {
+					Role string `json:"role"`
+				} `json:"messages"`
+			}
+			if err := json.Unmarshal(anth, &parsed); err != nil {
+				t.Fatalf("unmarshal anthropic: %v", err)
+			}
+			if len(parsed.Messages) != c.wantMsgs {
+				t.Fatalf("anthropic messages = %d, want %d:\n%s", len(parsed.Messages), c.wantMsgs, anth)
+			}
+		})
 	}
 }
