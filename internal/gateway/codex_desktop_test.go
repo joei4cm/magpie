@@ -461,3 +461,39 @@ func TestKeepCodexDeskFreshAsksWhenDue(t *testing.T) {
 		t.Fatalf("the loop's ask: %v\n%s", ok, b)
 	}
 }
+
+// pluo's report (#7691): on Codex/ChatGPT 26.727 (the last that runs on
+// Intel macOS 12), opening a thread failed with "failed to parse
+// model_catalog_json … missing field `supports_parallel_tool_calls`".
+// The field is required of every entry, and a backend or models_cache
+// entry that doesn't carry it made the whole file unread; it is now put
+// in where it is missing.
+func TestCodexDesktopCatalogFillsParallelToolCalls(t *testing.T) {
+	codexSignedIn(t)
+	codexDeskReset(t)
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// a backend entry without the field, as the reporter's backend
+		io.WriteString(w, `{"models":[{"slug":"gpt-5.5","priority":1,"base_instructions":"i","visibility":"list"}]}`)
+	}))
+	defer up.Close()
+	was := provider.CodexBase
+	provider.CodexBase = up.URL + "/backend-api/codex"
+	defer func() { provider.CodexBase = was }()
+
+	b, ok := CodexDesktopCatalog()
+	codexDeskAsked(t)
+	if b, ok = CodexDesktopCatalog(); !ok {
+		t.Fatal("no list after the backend answered")
+	}
+	var got struct {
+		Models []map[string]any `json:"models"`
+	}
+	if err := json.Unmarshal(b, &got); err != nil || len(got.Models) == 0 {
+		t.Fatalf("models: %v\n%s", err, b)
+	}
+	for _, m := range got.Models {
+		if _, ok := m["supports_parallel_tool_calls"]; !ok {
+			t.Fatalf("entry %v lacks supports_parallel_tool_calls:\n%s", m["slug"], b)
+		}
+	}
+}

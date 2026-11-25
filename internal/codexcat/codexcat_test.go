@@ -205,3 +205,23 @@ func TestCodexCatalogSaysTextOnly(t *testing.T) {
 		t.Errorf("a model that sees, a group and a found one: %q, %q, %q", sees.Description, group.Description, found.Description)
 	}
 }
+
+// A codex/<slug> model takes its entry from Codex's own models_cache.json,
+// and one the cache doesn't carry a supports_parallel_tool_calls for kept
+// the whole catalog unread on Codex 0.147+ (#7691): it is filled in as it
+// is for the desktop list's backend entries.
+func TestCodexCatalogCachedEntryFillsParallelToolCalls(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	os.MkdirAll(filepath.Join(home, ".codex"), 0o755)
+	os.WriteFile(filepath.Join(home, ".codex", "models_cache.json"), []byte(`{"models":[
+		{"slug":"gpt-5.5","display_name":"GPT-5.5","priority":1,"base_instructions":"i"}]}`), 0o644)
+	var got struct {
+		Models []map[string]any `json:"models"`
+	}
+	json.Unmarshal(CatalogUsed([]catalog.Model{{ID: "codex/gpt-5.5", Name: "GPT-5.5"}}, "", nil), &got)
+	if len(got.Models) != 1 || got.Models[0]["supports_parallel_tool_calls"] != true {
+		t.Fatalf("%v", got.Models)
+	}
+}

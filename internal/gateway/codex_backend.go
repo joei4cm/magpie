@@ -2545,6 +2545,10 @@ func codexMerged(own []any, cached bool) []any {
 				// holds (settings.ContextCap)
 				codexcat.Cap(o, capAt)
 			}
+			// Codex 0.147+ reads supports_parallel_tool_calls off every
+			// entry or none loads (#7691): one the backend or its cache
+			// doesn't carry is filled in
+			codexcat.Parallel(o)
 		}
 	}
 	// The backend lists every model the ChatGPT account can reach. When the

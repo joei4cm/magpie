@@ -1094,6 +1094,16 @@ func V1() bool { return settings.Load().CodexAgentsV1 }
 // Stamp has an entry say multi-agent V1.
 func Stamp(e map[string]any) { e["multi_agent_version"] = "v1" }
 
+// Parallel has an entry say it takes parallel tool calls, required of
+// every entry since Codex 0.147 (#298): a backend or models_cache entry
+// that doesn't carry it keeps the whole catalog unread (#7691). Later
+// Codex ask for parallel calls whatever it says, so true is what they do.
+func Parallel(e map[string]any) {
+	if _, ok := e["supports_parallel_tool_calls"]; !ok {
+		e["supports_parallel_tool_calls"] = true
+	}
+}
+
 // unstamp puts back the version an entry had: was, or none when "".
 func unstamp(e map[string]any, was string) {
 	if was == "" {
@@ -1215,6 +1225,7 @@ func ownEntry(raw map[string]any, id, name string, priority int) map[string]any 
 	if _, ok := e["effective_context_window_percent"]; !ok {
 		e["effective_context_window_percent"] = effectivePct
 	}
+	Parallel(e)
 	e["slug"], e["display_name"], e["priority"], e["visibility"] = id, name, priority, "list"
 	if s, _ := e["base_instructions"].(string); s == "" {
 		// an entry with model_messages alone carries its instructions
