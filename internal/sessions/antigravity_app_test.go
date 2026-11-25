@@ -368,3 +368,39 @@ func TestAntigravityAppOneResponseTimedWhole(t *testing.T) {
 		t.Errorf("%+v, want 10466ms to the first token of 17475ms", got)
 	}
 }
+
+// qingwei0326's report (#7664): the app writes the same vendor response
+// into more than one conversation database — two of theirs held identical
+// step rows, 769 duplicate calls and 123.9M duplicated tokens in a day.
+// The per-session Msg id differs, so those copies were each counted; now
+// a call carries the vendor response id and the first copy owns it across
+// all Antigravity sessions. Two fixture databases hold the same steps and
+// so the same response ids, as the mirrors do.
+func TestAntigravityMirroredResponseCountedOnce(t *testing.T) {
+	claude, _ := setup(t)
+	home := filepath.Join(filepath.Dir(claude), "home")
+	antigravityFixture(t, home, "37c3c786-9a11-44be-97df-b8fc1ccebc78")
+	antigravityFixture(t, home, "b9eace9a-b15a-4dde-a440-b52e02016fa5")
+
+	var got []Call
+	for _, c := range Calls(time.Time{}) {
+		if c.Agent == "antigravity" {
+			got = append(got, c)
+		}
+	}
+	// the fixture's 4 calls carry 4 distinct response ids, and each is in
+	// both databases: the mirror's copy of each is dropped, one stays
+	if len(got) != 4 {
+		t.Fatalf("want the 4 responses once, not twice; got %d: %+v", len(got), got)
+	}
+	ids := map[string]int{}
+	for _, c := range got {
+		if c.ResponseID == "" {
+			t.Fatalf("a kept call lost its response id: %+v", c)
+		}
+		ids[c.ResponseID]++
+	}
+	if len(ids) != 4 {
+		t.Fatalf("the kept calls are not the 4 distinct responses: %v", ids)
+	}
+}

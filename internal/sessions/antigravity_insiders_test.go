@@ -79,7 +79,11 @@ func TestAntigravityInsidersSessions(t *testing.T) {
 			}
 			msgs[c.Msg] = true
 		}
-		if counts[insiderID] != 4 || (stableHere && counts[id] != 4) || (!stableHere && counts[id] != 0) {
+		// stable's copy of the same steps shares the vendor response id,
+		// so callsFor counts the response once — its first file wins,
+		// Insiders' (#7664: a response mirrored into more than one
+		// conversation database is counted once)
+		if counts[insiderID] != 4 || counts[id] != 0 {
 			t.Errorf("calls by session = %v", counts)
 		}
 		if tokens != (Tokens{Input: 47286, Output: 1255, CacheRead: 18561}) {
