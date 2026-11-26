@@ -360,6 +360,7 @@ func onMachineAll(home, cfg string) []*Agent {
 		crush(home, cfg),
 		dsh(home),
 		dsbot(home),
+		dshbeta(home),
 		reasonix(home),
 		commandCode(home),
 		fx(home),

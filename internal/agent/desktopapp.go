@@ -88,7 +88,10 @@ var desktopApps = map[string]desktopApp{
 	// folder changeable, registered under the UUID v5 of the appId; a deb
 	// into /opt/<productName> with executableName dsh-desktop-next and
 	// dsh-desktop, and no scheme of their own. DSH Desktop Beta
-	// (ai.deepseek.dsh.desktop.beta) is left out: it keeps ~/.dsh-beta.
+	// (ai.deepseek.dsh.desktop.beta) is its own row: it keeps a home of its
+	// own, ~/.dsh-beta (dshbeta.go).
+	"dsh-beta": {id: "ai.deepseek.dsh.desktop.beta", names: []string{"DSH Desktop Beta.app"}, win: filepath.Join("DSH Desktop Beta", "DSH Desktop Beta.exe"), guid: "8374bcf8-6966-5e07-ad10-9a23d8f66087",
+		onLinux: &linuxApp{dirs: []string{"/opt/DSH Desktop Beta"}, exe: "dsh-desktop-beta", name: "DSH Desktop Beta"}},
 	"dsh": {id: "com.deepseek.dsh", names: []string{"DeepSeek Harness.app"}, win: filepath.Join("DeepSeek Harness", "DeepSeek Harness.exe"), guid: "1bf39983-50d0-5fe0-9ef4-cece76f67c5e",
 		onLinux: &linuxApp{dirs: []string{"/usr/lib/deepseek-harness-desktop", "/opt/DeepSeek Harness"}, exe: "deepseek-harness", name: "DeepSeek Harness", scheme: "dsh"},
 		more: []desktopApp{

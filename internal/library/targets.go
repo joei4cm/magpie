@@ -282,6 +282,19 @@ func targetOf(a *agent.Agent) *Target {
 		files := agent.DshPatchFiles(d)
 		t.MCP = &mcpFile{Path: files[0], Also: files[1:], Format: fmtDsh}
 		t.Skills = filepath.Join(d, "skills")
+	case "dsh-beta":
+		// DSH Desktop Beta's dsh runs on its own home (~/.dsh-beta by
+		// default; agent.dshbetaDir) as the app's DSH_HOME, with the same
+		// dsh-base plugins: AGENTS.md, skills and the patch lists'
+		// dsh-mcp-client rows, in its own home's profiles as ds-bot's
+		d := a.Dir
+		if d == "" {
+			return nil
+		}
+		t.Instructions = filepath.Join(d, "AGENTS.md")
+		files := agent.DshPatchFiles(d)
+		t.MCP = &mcpFile{Path: files[0], Also: files[1:], Format: fmtDsh}
+		t.Skills = filepath.Join(d, "skills")
 	case "omp":
 		// ~/.omp/agent, or where omp's variables move it (agent.ompDir)
 		d := a.Dir

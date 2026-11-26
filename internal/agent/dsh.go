@@ -106,19 +106,49 @@ func dshAt(at place) *Agent {
 	if dir == "" {
 		dir = at.join(".dsh")
 	}
+	// DSH NEXT, where it is the app running here, runs dsh on a data
+	// directory of its own (dshNextDir): the row follows it there, and
+	// past the CLI's own variable, which NEXT never reads. next says NEXT
+	// is that app, which only its own desktop-next.json tells of.
+	next := false
+	if at.spell == nil {
+		if home, ok := dshNextDir(); ok {
+			dir, next = home, true
+		} else if dir != at.join(".dsh") && dshNextInstalled() {
+			dir, next = at.join(".dsh"), true
+		}
+	}
 	if at.spell != nil {
 		// read by the distro's dsh, whose version its probe found
 		dshDistros.Store(filepath.Clean(dir), at.version)
 	}
 	// DeepSeek Harness Desktop, on this machine (a distro has none)
 	desktop := func() bool { return at.spell == nil && (&Agent{ID: "dsh"}).HasApp() }
+	// the profile the desktop app boots there (dshAppProfile): desktop, or
+	// the one a desktop-next.json in dir names active. That file is NEXT's
+	// own (NextProfiles, dsh-desktop-next/src/profiles.ts) and no other app
+	// on this home writes it: DeepSeek Harness Desktop boots
+	// profiles/desktop (resolveDesktopPaths) and the community's stable
+	// DSH Desktop keeps its selection in its own state.json
+	// (profile-manager.ts), so a file a NEXT left in a home it shares with
+	// either moves neither of their rows.
+	profile := func() string {
+		if !next {
+			return dshDesktopProfile
+		}
+		return dshAppProfile(dir)
+	}
+	// the patch list of that profile
+	appFile := func() string {
+		return filepath.Join(dir, "profiles", profile(), "cordis.patch.yml")
+	}
 	// the patch list magpie makes for a dsh with no profile yet: the desktop
 	// app's, else the web profile's; "" for a dsh before profiles, which
 	// reads config.yaml (liby233: a dsh 0.2 in WSL that hadn't booted a
 	// profile yet was wired in config.yaml, which it never reads)
 	fresh := func() string {
 		if desktop() {
-			return dshDesktopFile(dir)
+			return appFile()
 		}
 		version := at.version
 		if at.spell == nil {
@@ -132,7 +162,7 @@ func dshAt(at place) *Agent {
 	// the desktop app's profile is the one whose start is shown (#5222)
 	lead := func() string {
 		if desktop() {
-			return "desktop"
+			return profile()
 		}
 		return ""
 	}
@@ -144,7 +174,7 @@ func dshAt(at place) *Agent {
 	a.sign = desktop
 	a.Notice = func() string {
 		var notes []string
-		if desktop() && dshUnopened(dir) {
+		if desktop() && dshUnbooted(appFile()) {
 			// nothing of dsh's runs on it yet to be restarted
 			notes = append(notes, noticeDsh5.String())
 		} else if len(dshProfiles(dir)) > 0 {
@@ -168,7 +198,7 @@ func dshAt(at place) *Agent {
 	}
 	// what magpie made for a desktop app never opened goes (#2279)
 	a.Restore = func() error {
-		if err := dshTidyUnopened(dir); err != nil {
+		if err := dshTidyMade(dir, appFile()); err != nil {
 			return err
 		}
 		return dshTidyUnbooted(dir)
@@ -398,10 +428,45 @@ const dshProfileTemplate = "# Your patch layer for this dsh profile, applied aft
 	"# overrides, disables, and insert lists; `!!js` expressions allowed).\n" +
 	"[]\n"
 
+// dshDesktopProfile is the profile DeepSeek Harness Desktop boots, and the
+// one DSH NEXT boots where its desktop-next.json names none.
+const dshDesktopProfile = "desktop"
+
+// dshAppProfile is the profile the desktop app boots in the home dir: the
+// app's own desktop, or the one DSH NEXT's desktop-next.json names active
+// (NextProfiles.active, dsh-desktop-next/src/profiles.ts). A file that
+// can't be read, or a name the app wouldn't take, is no choice of the
+// user's: the desktop profile stands, as it does with no file at all.
+func dshAppProfile(dir string) string {
+	b, err := os.ReadFile(filepath.Join(dir, "desktop-next.json"))
+	if err != nil {
+		return dshDesktopProfile
+	}
+	var state struct {
+		Active string `json:"active"`
+	}
+	if json.Unmarshal(b, &state) != nil || !dshProfileName(state.Active) {
+		return dshDesktopProfile
+	}
+	return state.Active
+}
+
+// dshProfileName is a profile name DSH NEXT takes (profileName in
+// profiles.ts): 1 to 64 letters, digits, underscores and hyphens, and none
+// of the names it keeps out.
+func dshProfileName(name string) bool {
+	return dshProfileChars.MatchString(name) && !dshProfileKept.MatchString(name)
+}
+
+var (
+	dshProfileChars = lazyre.New(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
+	dshProfileKept  = lazyre.New(`^(?i:node_modules|con|prn|aux|nul|com[1-9]|lpt[1-9])$`)
+)
+
 // dshDesktopFile is the desktop app's profile's patch list: the app's
 // profile is $DSH_HOME/profiles/desktop (resolveDesktopPaths).
 func dshDesktopFile(dir string) string {
-	return filepath.Join(dir, "profiles", "desktop", "cordis.patch.yml")
+	return filepath.Join(dir, "profiles", dshDesktopProfile, "cordis.patch.yml")
 }
 
 // dshWebFile is the web profile's patch list, $DSH_HOME/profiles/web: the
@@ -440,17 +505,14 @@ func dshBeforeProfiles(dir, version string, cold bool) bool {
 	return err == nil && slices.ContainsFunc(items, func(it dshItem) bool { return !it.magpie })
 }
 
-// dshMakeDesktop makes the desktop app's patch list, as dsh's template,
-// for an app installed and never opened (#2279, liangjinyuan-sihan): with
-// no profile at all magpie had nowhere to write, and DeepSeek Harness
-// Desktop has no ~/.dsh until its first start. The app's initProfile
-// writes each of a profile's files only where it is missing ("Existing
-// files are never touched"), so on its first start it adds its
-// package.json and pnpm-workspace.yaml beside this one and keeps
-// magpie's entries. The folder is owner-only, as the app makes it.
-func dshMakeDesktop(dir string) error { return dshMakeProfile(dshDesktopFile(dir)) }
-
 // dshMakeProfile makes the patch list f of a profile dsh hasn't made yet, as
+// the app's own template, for an app installed and never opened (#2279,
+// liangjinyuan-sihan): with no profile at all magpie had nowhere to write,
+// and DeepSeek Harness Desktop has no ~/.dsh until its first start. The
+// app's initProfile writes each of a profile's files only where it is
+// missing ("Existing files are never touched"), so on its first start it
+// adds its package.json and pnpm-workspace.yaml beside this one and keeps
+// magpie's entries. The folder is owner-only, as the app makes it.
 // dsh's template; dsh's initProfile adds the profile's other files beside
 // it on its first boot and keeps it.
 func dshMakeProfile(f string) error {
@@ -463,11 +525,6 @@ func dshMakeProfile(f string) error {
 	return os.WriteFile(f, []byte(dshProfileTemplate), 0o644)
 }
 
-// dshUnopened says the desktop app's profile is one magpie made and the
-// app hasn't started on yet: it has no package.json, which the app's first
-// start writes.
-func dshUnopened(dir string) bool { return dshUnbooted(dshDesktopFile(dir)) }
-
 // dshUnbooted says the profile whose patch list is f is one magpie made and
 // dsh hasn't booted yet: it has no package.json, which dsh's first boot of
 // it writes (initProfile).
@@ -479,13 +536,7 @@ func dshUnbooted(f string) bool {
 	return errors.Is(err, os.ErrNotExist)
 }
 
-// dshTidyUnopened takes out, on Disconnect, what magpie made for a desktop
-// app never opened since: the profile's patch list back to dsh's template
-// with nothing beside it, and the folders that leaves empty. A patch list
-// holding anything else, or a profile the app has started on, stays.
-func dshTidyUnopened(dir string) error { return dshTidyMade(dir, dshDesktopFile(dir)) }
-
-// dshTidyUnbooted is dshTidyUnopened for the web profile magpie made for a
+// dshTidyUnbooted is dshTidyMade for the web profile magpie made for a
 // dsh CLI that has booted none (liby233).
 func dshTidyUnbooted(dir string) error { return dshTidyMade(dir, dshWebFile(dir)) }
 
@@ -3001,11 +3052,30 @@ func dshModelsStale(at, now time.Time) bool {
 	return y1 != y2 || m1 != m2 || d1 != d2
 }
 
-// dshHomesRounds are a round for each dsh home magpie keeps wired: dsh's
-// own, and DS Bot's, whose app runs its own dsh on a home of its own
-// (dsbotHome) and reads its patch list live as dsh does.
+// dshHomesRounds are a round for each dsh home magpie keeps wired: the
+// CLI's (dshHome), and each app's that runs a dsh on a home of its own —
+// DSH NEXT's (dshNextDir, only where it isn't the CLI's, so one home gets
+// no second round) and DS Bot's (dsbotDataDir) and DSH Desktop Beta's
+// (dshbetaDataDir) — and reads its patch list live as dsh does. A home two
+// apps share is one round and one owner's: NEXT and the beta read the same
+// $DSH_DESKTOP_NEXT_HOME (data-directory.ts, both), so where both are here
+// they can name one folder, and the beta gives it up (dshbetaOwn) rather
+// than round it and note it as its own beside NEXT's.
 func dshHomesRounds() []*dshRounds {
-	return []*dshRounds{{}, {home: dsbotDataDir, list: dsbotID}}
+	return []*dshRounds{{},
+		{home: dshNextWatched, list: "dsh"},
+		{home: dsbotDataDir, list: dsbotID},
+		{home: dshbetaDataDir, list: dshbetaID}}
+}
+
+// dshNextWatched is DSH NEXT's data directory when it isn't the CLI's home
+// dsh's own round already keeps (a chosen folder or the variable); ""
+// otherwise, so ~/.dsh is never wired twice in a round.
+func dshNextWatched() string {
+	if home, ok := dshNextDir(); ok && home != dshHome() {
+		return home
+	}
+	return ""
 }
 
 // dshRoundsOnce does each of rounds once, and says what any could not write.
@@ -3256,7 +3326,9 @@ func dshWriteError(err error) string {
 	return err.Error()
 }
 
-// dshHome is where dsh keeps its profiles: $DSH_HOME, or ~/.dsh.
+// dshHome is where the dsh CLI keeps its profiles: $DSH_HOME, else ~/.dsh.
+// A home of DSH NEXT's own (dshNextDir) isn't the CLI's: it has a round of
+// its own beside this one (dshHomesRounds).
 func dshHome() string {
 	if dir := appdir.Getenv("DSH_HOME"); dir != "" {
 		return dir
@@ -3266,6 +3338,99 @@ func dshHome() string {
 		return ""
 	}
 	return filepath.Join(home, ".dsh")
+}
+
+// dshNextID is DSH NEXT's bundle id: the build of dsh's app in desktopApps
+// whose data directory is its own to choose (dshNextDir).
+const dshNextID = "ai.deepseek.dsh.desktop.next"
+
+// dshNextUserData is DSH NEXT's Electron userData folder, <config>/DSH NEXT,
+// which any first launch of the app makes — a deb's and an AppImage's too,
+// the latter no installer records. "" where the config folder can't be told.
+func dshNextUserData() string {
+	cfg, err := os.UserConfigDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(cfg, "DSH NEXT")
+}
+
+// dshNextChoice is the data directory DSH NEXT was given: the one chosen in
+// the app — desktop-next-location.json's home, kept in its userData so that
+// a variable can't move it (dataDirectoryLocationRoot, dsh-desktop-next/
+// src/data-directory.ts) — else $DSH_DESKTOP_NEXT_HOME. Nothing of NEXT's
+// is no choice. A record that can't be read, or a home that isn't absolute,
+// is not one the app would keep.
+func dshNextChoice() (string, bool) {
+	if userData := dshNextUserData(); userData != "" {
+		var loc struct {
+			Home string `json:"home"`
+		}
+		if b, err := os.ReadFile(filepath.Join(userData, "home", "desktop-next-location.json")); err == nil &&
+			json.Unmarshal(b, &loc) == nil && loc.Home != "" && filepath.IsAbs(loc.Home) {
+			return loc.Home, true
+		}
+	}
+	if dir := appdir.Getenv("DSH_DESKTOP_NEXT_HOME"); dir != "" {
+		return dir, true
+	}
+	return "", false
+}
+
+// dshNextRan is whether DSH NEXT is here for its own files to move the
+// home: its build the installer records, or — on Linux, where an AppImage
+// leaves no record an installer made — the userData a launch leaves. A
+// choice record or the variable alone is a sign worth that look; with
+// none there is nothing of NEXT's to find, and the build is never looked
+// for without builds() (the serving round asks every 30 s,
+// TestDshRoundWithoutDshBuildsNoCatalog). A choice a NEXT that is gone
+// left behind is not followed: it would send the row to a folder no app
+// reads and hide the CLI's own.
+func dshNextRan() bool {
+	if ud := dshNextUserData(); ud != "" && isDir(ud) {
+		// a launch's own trace; on Linux it is all an AppImage leaves
+		if linuxAppOS == "linux" {
+			return true
+		}
+	} else if appdir.Getenv("DSH_DESKTOP_NEXT_HOME") == "" {
+		return false
+	}
+	return dshNextInstalled()
+}
+
+// dshNextInstalled is DSH NEXT's build as the installer recorded it
+// (without builds(), whose slice a caller on the 30-second round has no
+// use for).
+func dshNextInstalled() bool {
+	app := desktopApps["dsh"]
+	if app.id == dshNextID {
+		return app.installed()
+	}
+	for _, b := range app.more {
+		if b.id == dshNextID {
+			return b.installed()
+		}
+	}
+	return false
+}
+
+// dshNextDir is the data directory DSH NEXT runs dsh on where it is here,
+// and whether it is its own: the chosen one, else
+// $DSH_DESKTOP_NEXT_HOME (readDataDirectory, data-directory.ts; ~/.dsh
+// after those is the home the row already has, so it isn't answered).
+// Without NEXT the CLI's and DeepSeek Harness Desktop's $DSH_HOME or
+// ~/.dsh stand as they are.
+func dshNextDir() (string, bool) {
+	if !dshNextRan() {
+		return "", false
+	}
+	if home, ok := dshNextChoice(); ok {
+		return home, true
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		return filepath.Join(home, ".dsh"), true
+	}
+	return "", false
 }
 
 // dshMove moves a profile magpie wired by taking over dsh's DeepSeek row

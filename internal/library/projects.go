@@ -148,6 +148,7 @@ var projectSkillsDirs = map[string]string{
 	"cline":       ".agents/skills",
 	"dsh":         ".agents/skills",
 	"ds-bot":      ".agents/skills",
+	"dsh-beta":    ".agents/skills",
 	"qoder":       ".qoder/skills",
 	"qoder-cn":    ".qoder/skills",
 	"codebuddy":   ".codebuddy/skills",
