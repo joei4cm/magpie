@@ -35,6 +35,60 @@ func unknownLimit(t *testing.T, d time.Duration) {
 	t.Cleanup(func() { unroutedUnknown = was })
 }
 
+// awaitState waits for the state the test is about, and says what it
+// waited for when it never came.
+func awaitState(t *testing.T, reached func() bool, what string) {
+	t.Helper()
+	for start := time.Now(); !reached(); {
+		if time.Since(start) > 20*time.Second {
+			t.Fatalf("the request never %s", what)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// unknownLimitFrom gives the unknown limit its value, and the hold's own
+// timer the same: the limit answers a request held in no wait magpie
+// knows of, and a request's own work before it reaches the wait the test
+// is about (the model it asked for, the facts it reads, the patterns
+// those compile) is no wait magpie knows of either. A loaded box had the
+// limit run out in that work, before the request reached its wait, and
+// the request was answered 504, as if magpie had held it for its own
+// reasons (#8126). The limit and the timer are the gateway's, read under
+// the hold's lock, so the test takes that lock too.
+func unknownLimitFrom(u *unroutedHold, unknown time.Duration) {
+	u.wmu.Lock()
+	unroutedUnknown = unknown
+	u.unknown.Reset(unknown)
+	u.wmu.Unlock()
+}
+
+// queuedHold is the hold of the request waiting in a key's queue, once it
+// is there.
+func queuedHold(t *testing.T, s *Server) *unroutedHold {
+	t.Helper()
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		s.active.mu.Lock()
+		var u *unroutedHold
+		for _, f := range s.active.m {
+			f.mu.Lock()
+			if p, _ := f.phase.Load().(string); p == "slot" && f.unrouted != nil {
+				u = f.unrouted
+			}
+			f.mu.Unlock()
+		}
+		s.active.mu.Unlock()
+		if u != nil {
+			return u
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("no request waited in a key's queue")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
 // watchedHold is the watch of s's one request held before routing, once
 // it is there.
 func watchedHold(t *testing.T, s *Server) *unroutedHold {
@@ -239,7 +293,14 @@ func (m gatedMasker) Text(s string) (string, int)            { return s, 0 }
 // for longer than unroutedUnknown is routed once masked, not cut off.
 func TestUnroutedMaskingNotCutOff(t *testing.T) {
 	unroutedLimits(t, 20*time.Millisecond, time.Hour)
-	unknownLimit(t, 100*time.Millisecond)
+	// the unknown limit takes its value once the request is masked, the
+	// state this test is about: before it, the request's own work (the
+	// model it asked for, the facts it reads, the patterns those
+	// compile) is no wait magpie knows of, and a loaded box had the
+	// limit run out in it, answering the request 504 as magpie's own
+	// hold (#8126)
+	const unknown = 100 * time.Millisecond
+	unknownLimit(t, time.Hour)
 	s, _ := slowEyed(t, 0)
 	if err := settings.Save(settings.Settings{Redact: true}); err != nil {
 		t.Fatal(err)
@@ -254,6 +315,8 @@ func TestUnroutedMaskingNotCutOff(t *testing.T) {
 	t.Cleanup(srv.Close)
 	got := posted(srv, strings.NewReader(unroutedHi))
 	u := watchedHold(t, s)
+	awaitState(t, func() bool { return u.masking.Load() > 0 }, "was masked")
+	unknownLimitFrom(u, unknown)
 	if r := heldPast(t, u, 3*unroutedUnknown, got); r != nil {
 		t.Fatalf("answered %d %q %v while it was masked", r.code, r.body, r.err)
 	}
@@ -271,7 +334,10 @@ func TestUnroutedMaskingNotCutOff(t *testing.T) {
 // unroutedUnknown is not cut off: the queue is a known wait.
 func TestUnroutedSlotWaitNotCutOff(t *testing.T) {
 	unroutedLimits(t, 20*time.Millisecond, time.Hour)
-	unknownLimit(t, 100*time.Millisecond)
+	// the unknown limit takes its value once the request waits in the
+	// queue, the state this test is about (#8126)
+	const unknown = 100 * time.Millisecond
+	unknownLimit(t, time.Hour)
 	s, up := slowEyed(t, 0)
 	srv := httptest.NewServer(s.Handler())
 	t.Cleanup(srv.Close)
@@ -285,12 +351,15 @@ func TestUnroutedSlotWaitNotCutOff(t *testing.T) {
 		code, _, _ := postWhole(srv, strings.NewReader(unroutedHi))
 		codes <- code
 	}()
+	u := queuedHold(t, s)
+	unknownLimitFrom(u, unknown)
+	queuedAt := time.Now()
 	deadline := time.Now().Add(20 * time.Second)
 	for {
 		queued := false
 		s.active.mu.Lock()
 		for _, f := range s.active.m {
-			if p, _ := f.phase.Load().(string); p == "slot" && time.Since(f.start) > 3*unroutedUnknown {
+			if p, _ := f.phase.Load().(string); p == "slot" && time.Since(queuedAt) > 3*unroutedUnknown {
 				queued = true
 			}
 		}

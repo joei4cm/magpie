@@ -631,6 +631,14 @@ the key's leaves the call as asked, with a log line (`compactRefused`).
   byte count and advice to check the link or proxy, compact the conversation
   or reduce inline images. An internal hold remains a 504; waiting for
   body room is internal, including before the first read (#4511).
+  A request's own work before it reaches a wait magpie knows of (the
+  model it asked for, the facts it reads, the patterns those compile) is
+  no wait magpie knows of either, so the tests that judge these bounds
+  hold them off until the request reaches the wait they are about
+  (`awaitState`, `unknownLimitFrom`): a loaded box can pass a bound in
+  that work and have the request answered 504 as magpie's own hold,
+  before the code under test has run (#8126; the same for the other
+  bound, #8135).
   Between two reads a body is still arriving while less has come than
   its Content-Length says or, chunked, until a read has met its end
   (`bodyArriving`, `bodyEnded`): a decoder spends its time between reads
