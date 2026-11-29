@@ -98,8 +98,13 @@ const reach = async (page, loc) => {
     // the wheel over the list beside the thing, inside the window: up to
     // one under the tabs at the top, down to one below the fold or under
     // the bar or a note at the foot
+    if (!b) { await loc.waitFor({ state: "visible" }); continue; }
     const vh = page.viewportSize().height, up = b.y + b.height / 2 < vh / 2;
-    await page.mouse.move(b.x + b.width / 2, Math.min(Math.max(up ? b.y + b.height + 20 : b.y - 40, 10), vh - 10));
+    const view = await page.locator("#view-library").boundingBox();
+    // An off-screen target can put its clamped wheel point on the window's
+    // footer or sidebar. Wheel inside the view until the target is in reach.
+    const outside = b.y + b.height / 2 < 0 || b.y + b.height / 2 >= vh;
+    await page.mouse.move(outside ? view.x + view.width / 2 : b.x + b.width / 2, outside ? view.y + view.height / 2 : Math.min(Math.max(up ? b.y + b.height + 20 : b.y - 40, 10), vh - 10));
     await page.mouse.wheel(0, up ? -120 : 120);
     await page.waitForTimeout(80);
   }
