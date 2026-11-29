@@ -90,7 +90,15 @@ func TestUnroutedEmptyEncodedStreamIsBounded(t *testing.T) {
 	for _, encoding := range []string{"gzip", "zstd"} {
 		t.Run(encoding, func(t *testing.T) {
 			t.Setenv("XDG_CACHE_HOME", t.TempDir())
-			unroutedLimits(t, 20*time.Millisecond, 500*time.Millisecond)
+			// most starts long and takes its value only once the state it
+			// judges is reached. A loaded box had most run out at
+			// provider.Hold before the handler's first body read, and the
+			// stream was answered 504, as if magpie had held it for its
+			// own reasons (#8135). What the bound is about — the stream
+			// reading, its earned credit spent — begins with that first
+			// read, wherever the handler stands when it then fires.
+			const most = 500 * time.Millisecond
+			unroutedLimits(t, 20*time.Millisecond, time.Hour)
 			unknownLimit(t, time.Hour)
 			grace := unroutedUploadGrace
 			unroutedUploadGrace = time.Second
@@ -129,6 +137,8 @@ func TestUnroutedEmptyEncodedStreamIsBounded(t *testing.T) {
 				<-sent
 			})
 			u := watchedHold(t, s)
+			// and from here the bound is the one this test is about
+			awaitFirstBodyRead(t, u, most)
 
 			res, err := http.ReadResponse(bufio.NewReader(conn), nil)
 			if err != nil {

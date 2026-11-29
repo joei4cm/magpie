@@ -24,7 +24,13 @@ import (
 // doesn't go on reading a body nobody will route.
 func TestUnroutedTrickledBodyAnswered408(t *testing.T) {
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
-	unroutedLimits(t, 20*time.Millisecond, 500*time.Millisecond)
+	// most starts long and takes its value only once the state it judges
+	// is reached: the body is being read (#8135). A loaded box had most run
+	// out at provider.Hold before the handler's first body read, and the
+	// trickle was answered 504, as if magpie had held it for its own
+	// reasons.
+	const most = 500 * time.Millisecond
+	unroutedLimits(t, 20*time.Millisecond, time.Hour)
 	s, _ := slowEyed(t, 0)
 	srv := httptest.NewServer(s.Handler())
 	t.Cleanup(srv.Close)
@@ -52,6 +58,9 @@ func TestUnroutedTrickledBodyAnswered408(t *testing.T) {
 			}
 		}
 	}()
+
+	// and from here the bound is the one this test is about
+	awaitFirstBodyRead(t, watchedHold(t, s), most)
 
 	br := bufio.NewReader(conn)
 	res, err := http.ReadResponse(br, nil)

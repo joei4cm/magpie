@@ -631,6 +631,11 @@ the key's leaves the call as asked, with a log line (`compactRefused`).
   byte count and advice to check the link or proxy, compact the conversation
   or reduce inline images. An internal hold remains a 504; waiting for
   body room is internal, including before the first read (#4511).
+  Before its first read a slow client and a hold of magpie's own look the
+  same, so the tests that judge the bound hold it themselves until the
+  handler's first read (`awaitFirstBodyRead`): a loaded box can pass the
+  bound at `provider.Hold` and have the request answered 504 as magpie's
+  own hold, before the code under test has run (#8135).
   Between two reads a body is still arriving while less has come than
   its Content-Length says or, chunked, until a read has met its end
   (`bodyArriving`, `bodyEnded`): a decoder spends its time between reads

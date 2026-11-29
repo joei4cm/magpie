@@ -35,6 +35,28 @@ func unknownLimit(t *testing.T, d time.Duration) {
 	t.Cleanup(func() { unroutedUnknown = was })
 }
 
+// awaitFirstBodyRead waits for the handler's first read of the body, and
+// gives the pre-routing bound its value only then: the bound answers a
+// request whose body is still arriving, and before its first read magpie
+// cannot tell that from a hold of its own (the body's own state, #4511).
+// A loaded box can pass the bound before the code under test runs, and
+// the request is answered 504 then, as if magpie had held it for its own
+// reasons (#8135). The bound is the gateway's own, read under the hold's
+// lock, so the test takes it too.
+func awaitFirstBodyRead(t *testing.T, u *unroutedHold, most time.Duration) {
+	t.Helper()
+	for start := time.Now(); u.bodyRead.Load() == 0; {
+		if time.Since(start) > 10*time.Second {
+			t.Fatal("the handler never read the body")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	u.wmu.Lock()
+	unroutedMost = most
+	u.most.Reset(most)
+	u.wmu.Unlock()
+}
+
 // watchedHold is the watch of s's one request held before routing, once
 // it is there.
 func watchedHold(t *testing.T, s *Server) *unroutedHold {
