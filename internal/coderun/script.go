@@ -37,6 +37,12 @@ type Limits struct {
 	Max int `json:"max"`
 	// Heap is how far its process's heap may grow before it is ended.
 	Heap uint64 `json:"heap"`
+	// Mem is the interpreter's own memory limit, Heap when 0: what a
+	// script allocates past it is stopped inside the interpreter. Held
+	// above Heap by a test, a script that allocates past Heap is ended by
+	// the helper's heap watcher alone, which with both at Heap is never
+	// reached: the interpreter stops every memory case first (#8125).
+	Mem uint64 `json:"mem,omitempty"`
 	// Wait is how long it runs in all, its calls included.
 	Wait time.Duration `json:"wait"`
 }
@@ -110,8 +116,14 @@ func wrapped(code string) string {
 // runs in this process: only the helper calls it.
 func script(ctx context.Context, sc Script, call Call, lim Limits) any {
 	// its own builtins, which a script may change as it likes, and no cap
-	// on a skill's code.js beyond the script's memory
-	vm := moejs.NewRuntime(moejs.Options{MutableIntrinsics: true, MaxDynamicSource: -1, MemoryLimit: int64(min(lim.Heap, 1<<62))})
+	// on a skill's code.js beyond the script's memory. The interpreter's
+	// memory limit is Heap unless Mem holds it above (a test of the
+	// helper's heap watcher).
+	memLim := lim.Mem
+	if memLim == 0 {
+		memLim = lim.Heap
+	}
+	vm := moejs.NewRuntime(moejs.Options{MutableIntrinsics: true, MaxDynamicSource: -1, MemoryLimit: int64(min(memLim, 1<<62))})
 	var logs strings.Builder
 	logged := 0
 	var shown func(moejs.Value) string
