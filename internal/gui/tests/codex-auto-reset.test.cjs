@@ -281,6 +281,15 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       await panel.locator(".pq-group .pq-more").click();
       const ptwo = '.pq-autoreset[data-user="two@example.com"]';
       await panel.locator(ptwo).waitFor();
+      // Scroll as a reader does: a programmatic scroll into the one-pixel
+      // clipped switch can be put back by the preceding click's scroll hold.
+      const view = panel.locator("#view-agents");
+      await view.hover();
+      await panel.mouse.wheel(0, 300);
+      await panel.waitForFunction(() => {
+        const v = document.querySelector("#view-agents");
+        return v.scrollTop >= Math.min(300, v.scrollHeight - v.clientHeight) - 0.01;
+      });
       await flip(panel, expiry(ptwo), panelPosts, { user: "two@example.com", on: true, when: "expiring" }, true, w.expiryOnly("two@example.com"));
 
       const missing = await page.evaluate((strings) => ["zh", "zh-TW", "ja", "de"].flatMap((l) => strings.filter((k) => !I18N[l][k]).map((k) => l + ": " + k)), strings);
