@@ -1070,7 +1070,10 @@ those only accounts `AllowsAccount` lets it use, matched by the card's
 both; a card no account is known by, only where the list names none of
 the provider's). Remote cards (`From`) are never told. A refresh of a
 card outside the scope is refused, one naming none reads the scope's
-cards only, and a scope with no card answers the cards routes as held.
+cards only, and a scope that could tell no card answers the cards routes
+as held, whether or not other accounts have cards (#8137: the answer must
+not tell the key that), while one that could tell a card but none is read
+answers with none.
 `TestHeldKeyToldItsOwnQuotas` covers each route for a provider-wide key,
 a key with some of a provider's models, an account-held key, a provider's
 only key, and a key told nothing, each red when its check is removed.

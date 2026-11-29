@@ -315,6 +315,102 @@ func TestRemoteMagpieShowsHeldKeyItsQuotas(t *testing.T) {
 	}
 }
 
+// #8137: a held key's answer must not tell it whether other accounts have
+// cards. A scope with no card of its own was answered as held when the
+// gateway had cards none of them the key's, and 200 with an empty list
+// when it had none at all: one bit about the rest of the gateway, told
+// to a key that may not see it. The answer now comes from the key's own
+// scope alone: a scope that could tell no card is answered as held either
+// way (#2216's answer to the other magpie, which a 200 empty would turn
+// back into "nothing read on that magpie yet"), and one that could tell a
+// card but none is read is answered 200 with none, others' cards or not.
+func TestHeldKeysCardsAnswerTheSameWithoutOtherCards(t *testing.T) {
+	fresh(t)
+	t.Setenv("MAGPIE_ADDR", "")
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	t.Cleanup(up.Close)
+	if err := provider.Save(provider.Provider{ID: "alpha", Name: "Alpha", Key: "alpha-one", KeyName: "One",
+		Keys: []provider.KeyAccount{{Name: "Two", Key: "alpha-two"}}, Chat: up.URL + "/v1", Models: []string{"m1", "m2"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := provider.Save(provider.Provider{ID: "beta", Name: "Beta", Key: "beta-key", Chat: up.URL + "/v1", Models: []string{"o1"}}); err != nil {
+		t.Fatal(err)
+	}
+	p, err := provider.Find("alpha")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var two string
+	for _, a := range p.AccountIDs() {
+		if a.User == "Two" {
+			two = "alpha/" + a.ID
+		}
+	}
+	keys, secrets := newCaller(t, "Nothing", "Scoped")
+	for _, c := range []struct {
+		action string
+		in     access.Change
+	}{
+		{"models-key", access.Change{Key: keys[0].ID, Models: []string{"alpha/m2"}}},
+		{"quotas-key", access.Change{Key: keys[0].ID, Quotas: true}},
+		{"models-key", access.Change{Key: keys[1].ID, Models: []string{"alpha/*"}}},
+		{"accounts-key", access.Change{Key: keys[1].ID, Accounts: []string{two}}},
+		{"quotas-key", access.Change{Key: keys[1].ID, Quotas: true}},
+	} {
+		if _, err := access.Update(c.action, c.in); err != nil {
+			t.Fatal(c.action, err)
+		}
+	}
+	h := lanGuard(New().Handler())
+	ask := func(secret string) (int, string) {
+		t.Helper()
+		r := httptest.NewRequest("GET", provider.RemoteCardsPath, nil)
+		r.RemoteAddr = "192.168.1.9:5000"
+		r.Header.Set("Authorization", "Bearer "+secret)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w.Code, w.Body.String()
+	}
+	// no card read at all
+	noneCode := map[string]int{}
+	noneBody := map[string]string{}
+	for i, name := range []string{"Nothing", "Scoped"} {
+		noneCode[name], noneBody[name] = ask(secrets[i])
+	}
+	// other accounts' cards: One's and beta's, neither key's own
+	tag := func(key string) string {
+		sum := sha256.Sum256([]byte(key))
+		return "balance " + hex.EncodeToString(sum[:8])
+	}
+	at := time.Now().Add(-time.Minute)
+	kept := map[string]any{}
+	for _, k := range []struct{ id, key, user string }{{"alpha", "alpha-one", "One"}, {"beta", "beta-key", ""}} {
+		kept[k.id+"/"+tag(k.key)] = map[string]any{"at": at, "quota": provider.SubscriptionQuota{Provider: k.id, User: k.user, Balance: "$5.00", Windows: []provider.QuotaWindow{}}}
+	}
+	if err := os.WriteFile(filepath.Join(filepath.Dir(provider.Path()), "quotas.json"), mustJSON(kept), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	provider.ForgetKeptCardsForTest()
+	provider.ForgetBalances()
+	provider.ForgetPlanQuotas()
+	for i, name := range []string{"Nothing", "Scoped"} {
+		code, body := ask(secrets[i])
+		if code != noneCode[name] || body != noneBody[name] {
+			t.Fatalf("%s is answered %d %q with no cards and %d %q with other accounts' cards", name, noneCode[name], noneBody[name], code, body)
+		}
+	}
+	// the answer each way is the one its scope says: none it could tell
+	// (held), some it could but none read (200 empty)
+	if noneCode["Nothing"] != http.StatusForbidden || !strings.Contains(noneBody["Nothing"], provider.KeyHeldCode) {
+		t.Fatalf("a scope that could tell no card: %d %q", noneCode["Nothing"], noneBody["Nothing"])
+	}
+	if noneCode["Scoped"] != 200 || !strings.Contains(noneBody["Scoped"], `"data":[]`) {
+		t.Fatalf("a scope that could tell a card, none read: %d %q", noneCode["Scoped"], noneBody["Scoped"])
+	}
+}
+
 // #2333: a window's whole is reckoned from every call routed through the
 // account, so a held key told the card isn't told it, while this machine's
 // owner (no scope) is; the caller's windows are left as they are.

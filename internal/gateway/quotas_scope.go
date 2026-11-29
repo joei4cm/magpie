@@ -118,6 +118,28 @@ func (s *quotaScope) card(id, user string) bool {
 	return s.who.AllowsAccount(id, "")
 }
 
+// possible says the scope would tell a card if one were read: a provider
+// every model of which the key may use that its account list, when it has
+// one, names. It is reckoned from the key's own allowance alone, never
+// from the cards read, so what writeCards answers doesn't tell the key
+// whether other accounts have cards (#8137).
+func (s *quotaScope) possible() bool {
+	for id, ok := range s.every {
+		if !ok {
+			continue
+		}
+		if len(s.who.Accounts) == 0 {
+			return true
+		}
+		for _, ref := range s.who.Accounts {
+			if p, _, found := strings.Cut(ref, "/"); found && p == id {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // cards is cs as the key may be told them.
 func (s *quotaScope) cards(cs []provider.SubscriptionQuota) []provider.SubscriptionQuota {
 	if s == nil {
@@ -132,14 +154,17 @@ func (s *quotaScope) cards(cs []provider.SubscriptionQuota) []provider.Subscript
 	return out
 }
 
-// writeCards answers another magpie the cards the key may be told. A key
-// told none of the cards here is answered as held: the other magpie then
-// shows the key's own limit, not that nothing was read here, which a
-// refresh wouldn't change.
+// writeCards answers another magpie the cards the key may be told. A
+// scope that could tell no card is answered as held, whether or not
+// other accounts have cards (#8137: the answer must not tell the key
+// that), so the other magpie shows the key's own limit, not that nothing
+// was read here, which a refresh wouldn't change. A scope that could
+// tell a card but none is read is answered 200 with none: a read may
+// bring the key's own card back, and that answer names no card either.
 func writeCards(w http.ResponseWriter, r *http.Request, s *quotaScope) {
 	all := provider.CachedCards(time.Now())
 	cs := s.cards(all)
-	if len(cs) == 0 && len(all) > 0 {
+	if s != nil && len(cs) == 0 && !s.possible() {
 		refuseHeld(w, r, heldRefused)
 		return
 	}
