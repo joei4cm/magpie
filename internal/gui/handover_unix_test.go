@@ -218,9 +218,12 @@ func TestRestartHandsTheGatewayOver(t *testing.T) {
 	eventually2(t, 30*time.Second, "the new magpie never served the gateway", func() bool {
 		return child != nil && child.Process != nil && servedByPid(addr) == child.Process.Pid
 	})
-	if !handedOver.Load() {
-		t.Fatal("the new one serves, and this one doesn't know it handed over")
-	}
+	// the flag lands moments after the child acks: this one Withdraws its
+	// offer first, and under load the new one can be seen serving in that
+	// gap (#8117), so wait for the Store rather than reading it once
+	eventually2(t, 30*time.Second, "the new one serves, and this one doesn't know it handed over", func() bool {
+		return handedOver.Load()
+	})
 	// and is gone by the end of its drain, whatever holds its quit up (#4938)
 	if quitDeadline.Load() == nil {
 		t.Fatal("the magpie that handed over has no deadline to quit by")
