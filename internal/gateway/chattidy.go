@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
+
+	"github.com/tidwall/gjson"
 )
 
 // chatTidy mends a Chat Completions stream relayed as it is. WorkBuddy's
@@ -168,7 +170,31 @@ func needsTidy(line []byte) bool {
 // needs is needsTidy, a finish_reason once a choice made a call, and a
 // usage that may tell its cache in names OpenAI's clients don't read.
 func (t *chatTidy) needs(b []byte) bool {
-	return needsTidy(b) || len(t.called) > 0 && bodyHasBytes(b, finishReasonField) || mayMendUsage(b)
+	return missingChatObject(b) || needsTidy(b) || len(t.called) > 0 && bodyHasBytes(b, finishReasonField) || mayMendUsage(b)
+}
+
+// missingChatObject checks each SSE line: a complete chunk in the same
+// network read must not hide a neighboring chunk missing its object (#7115).
+// Querying fields keeps the normal stream out of the map decoder.
+func missingChatObject(b []byte) bool {
+	for len(b) > 0 {
+		line, rest, found := bytes.Cut(b, []byte("\n"))
+		if !found {
+			rest = nil
+		}
+		b = rest
+		data, ok := bytes.CutPrefix(line, []byte("data:"))
+		if !ok {
+			continue
+		}
+		if gjson.GetBytes(data, "object").Exists() {
+			continue
+		}
+		if gjson.GetBytes(data, "choices").IsArray() {
+			return true
+		}
+	}
+	return false
 }
 
 var (
@@ -263,6 +289,11 @@ func (t *chatTidy) line(line []byte) []byte {
 	var chunk map[string]json.RawMessage
 	if decodeJSON(data, &chunk) != nil || chunk == nil {
 		return line
+	}
+	objectMended := false
+	if _, exists := chunk["object"]; !exists && gjson.GetBytes(data, "choices").IsArray() {
+		chunk["object"] = json.RawMessage(`"chat.completion.chunk"`)
+		objectMended = true
 	}
 	usageMended := false
 	if raw, ok := chunk["usage"]; ok {
@@ -367,7 +398,7 @@ func (t *chatTidy) line(line []byte) []byte {
 			}
 		}
 	}
-	if !changed && !usageMended {
+	if !changed && !usageMended && !objectMended {
 		return line
 	}
 	if changed {

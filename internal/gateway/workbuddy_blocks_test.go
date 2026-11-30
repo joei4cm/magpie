@@ -53,7 +53,7 @@ func TestChatRelayDropsEmptyToolCalls(t *testing.T) {
 
 // A tool call's own list is left as it came.
 func TestChatTidyKeepsToolCalls(t *testing.T) {
-	line := `data: {"choices":[{"delta":{"content":"","tool_calls":[{"index":0,"id":"call_1","function":{"name":"grep","arguments":""}}]}}]}` + "\n"
+	line := `data: {"object":"chat.completion.chunk","choices":[{"delta":{"content":"","tool_calls":[{"index":0,"id":"call_1","function":{"name":"grep","arguments":""}}]}}]}` + "\n"
 	if got := string(tidyLine([]byte(line))); got != line {
 		t.Fatalf("%s", got)
 	}

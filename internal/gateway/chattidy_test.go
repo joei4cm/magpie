@@ -71,16 +71,16 @@ func TestChatRelayTidiesCodeBuddyStream(t *testing.T) {
 // Lines split across reads come out whole; one without an empty
 // reasoning_content comes out byte for byte.
 func TestChatTidySplitLines(t *testing.T) {
-	in := "data: {\"choices\":[{\"delta\":{\"content\":\"a\",\"reasoning_content\":\"\"}}]}\n\n" +
-		"data: {\"choices\":[{\"delta\":{\"content\":\"b\"}}],  \"x\":1}\r\n\r\ndata: [DONE]"
+	in := "data: {\"object\":\"chat.completion.chunk\",\"choices\":[{\"delta\":{\"content\":\"a\",\"reasoning_content\":\"\"}}]}\n\n" +
+		"data: {\"object\":\"chat.completion.chunk\",\"choices\":[{\"delta\":{\"content\":\"b\"}}],  \"x\":1}\r\n\r\ndata: [DONE]"
 	var tidy chatTidy
 	var out []byte
 	for i := 0; i < len(in); i += 7 {
 		out = append(out, tidy.write([]byte(in[i:min(i+7, len(in))]))...)
 	}
 	out = append(out, tidy.flush()...)
-	want := "data: {\"choices\":[{\"delta\":{\"content\":\"a\"}}]}\n\n" +
-		"data: {\"choices\":[{\"delta\":{\"content\":\"b\"}}],  \"x\":1}\r\n\r\ndata: [DONE]"
+	want := "data: {\"choices\":[{\"delta\":{\"content\":\"a\"}}],\"object\":\"chat.completion.chunk\"}\n\n" +
+		"data: {\"object\":\"chat.completion.chunk\",\"choices\":[{\"delta\":{\"content\":\"b\"}}],  \"x\":1}\r\n\r\ndata: [DONE]"
 	if string(out) != want {
 		t.Fatalf("got %q", out)
 	}
@@ -95,8 +95,8 @@ func TestChatTidyFinishReason(t *testing.T) {
 	if strings.Contains(out, `"finish_reason":""`) || strings.Count(out, `"finish_reason":null`) != 2 {
 		t.Fatalf("got %q", out)
 	}
-	same := "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n" +
-		"data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":null}]}\n"
+	same := "data: {\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n" +
+		"data: {\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":null}]}\n"
 	if got := string(tidy.write([]byte(same))) + string(tidy.flush()); got != same {
 		t.Fatalf("got %q", got)
 	}
@@ -199,7 +199,7 @@ func TestChatTidyGivesCallsAnIndex(t *testing.T) {
 		}
 	}
 
-	indexed := `data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"ls","arguments":"{}"}},{"index":1,"id":"call_2","type":"function","function":{"name":"pwd","arguments":"{}"}}]}}]}` + "\n"
+	indexed := `data: {"object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"ls","arguments":"{}"}},{"index":1,"id":"call_2","type":"function","function":{"name":"pwd","arguments":"{}"}}]}}]}` + "\n"
 	var other chatTidy
 	if out := string(other.write([]byte(indexed))); out != indexed {
 		t.Fatalf("a stream with its indexes changed: %q", out)

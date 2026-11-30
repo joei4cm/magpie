@@ -107,7 +107,7 @@ func TestMistralPartsWholeFlattened(t *testing.T) {
 
 // Replies of other upstreams pass byte for byte, streamed or not.
 func TestChatRelayWithoutPartsUntouched(t *testing.T) {
-	line := `data: {"choices":[{"index":0,"delta":{"content":"hi"},"finish_reason":null}]}` + "\n"
+	line := `data: {"object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"hi"},"finish_reason":null}]}` + "\n"
 	if got := string(tidyLine([]byte(line))); got != line {
 		t.Fatalf("%s", got)
 	}
