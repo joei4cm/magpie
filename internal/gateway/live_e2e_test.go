@@ -32,9 +32,9 @@ func routeMoment(s *Server, model string) (bytes, contentAt int64, found bool) {
 func TestLiveCountsARealStream(t *testing.T) {
 	freshRates(t)
 	chunks := []string{
-		"data: {\"choices\":[{\"delta\":{\"content\":\"one\"}}]}\n\n",
-		"data: {\"choices\":[{\"delta\":{\"content\":\"two\"}}]}\n\n",
-		"data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":5,\"total_tokens\":8}}\n\n",
+		"data: {\"object\":\"chat.completion.chunk\",\"choices\":[{\"delta\":{\"content\":\"one\"}}]}\n\n",
+		"data: {\"object\":\"chat.completion.chunk\",\"choices\":[{\"delta\":{\"content\":\"two\"}}]}\n\n",
+		"data: {\"object\":\"chat.completion.chunk\",\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":5,\"total_tokens\":8}}\n\n",
 		"data: [DONE]\n\n",
 	}
 	// the vendor stops after the first event until the test has looked

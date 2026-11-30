@@ -80,7 +80,7 @@ func TestNativeStreamFailureAccounting(t *testing.T) {
 		path, body, reply         string
 	}{
 		{"chat", failure, "server_error", provider.Chat, "/v1/chat/completions", `{"model":"fake/m1","stream":true,"messages":[{"role":"user","content":"hi"}]}`,
-			sse(`data: {"choices":[{"delta":{"content":"partial text"}}]}`, `data: {"error":{"type":"server_error","message":"`+failure+`"}}`)},
+			sse(`data: {"object":"chat.completion.chunk","choices":[{"delta":{"content":"partial text"}}]}`, `data: {"error":{"type":"server_error","message":"`+failure+`"}}`)},
 		{"anthropic", failure, "server_error", provider.Anthropic, "/v1/messages", `{"model":"fake/m1","stream":true,"max_tokens":8,"messages":[{"role":"user","content":"hi"}]}`,
 			anthropicStart + anthropicText + sse(`event: error`+"\n"+`data: {"type":"error","error":{"type":"server_error","message":"`+failure+`"}}`)},
 		{"responses error", failure, "server_error", provider.Responses, "/v1/responses", `{"model":"fake/m1","stream":true,"input":"hi"}`,

@@ -162,8 +162,10 @@ func TestRefusalErrorDoesNotWaitForEOF(t *testing.T) {
 func TestHighRiskQuotationIsAnAnswer(t *testing.T) {
 	for _, body := range []string{
 		`{"id":"c1","choices":[{"message":{"role":"assistant","content":"` + highRiskMessage + `"},"finish_reason":"stop"}]}`,
-		sse(`data: {"id":"c1","choices":[{"index":0,"delta":{"content":"`+highRiskMessage+`"}}]}`,
-			`data: {"id":"c1","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`, `data: [DONE]`),
+		// the chunks carry the object the contract has, so the relay
+		// passes them as they came and this test is about the quotation
+		sse(`data: {"id":"c1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"`+highRiskMessage+`"}}]}`,
+			`data: {"id":"c1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`, `data: [DONE]`),
 	} {
 		fresh(t)
 		ctype := "application/json"
@@ -231,7 +233,9 @@ func TestHighRiskTextAndStartedReplyAreNotReplayed(t *testing.T) {
 	} {
 		t.Run(content, func(t *testing.T) {
 			fresh(t)
-			body := sse(`data: {"id":"c1","choices":[{"index":0,"delta":{`+content+`}}]}`,
+			// the chunk carries the object the contract has, so the relay
+			// passes it as it came and this test is about the refusal
+			body := sse(`data: {"id":"c1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{`+content+`}}]}`,
 				`data: {"error":{"message":"`+highRiskMessage+`"}}`, `data: [DONE]`)
 			a := &scripted{replies: []reply{{200, "text/event-stream", body}}}
 			b := &scripted{replies: []reply{{200, "", chatOK}}}
@@ -253,7 +257,9 @@ func TestHighRiskTextAndStartedReplyAreNotReplayed(t *testing.T) {
 
 func TestHighRiskNamedErrorAfterContentRestsNobody(t *testing.T) {
 	fresh(t)
-	body := sse(`data: {"id":"c1","choices":[{"index":0,"delta":{"content":"half"}}]}`,
+	// the chunk carries the object the contract has, so the relay passes
+	// it as it came and the started reply is relayed byte for byte
+	body := sse(`data: {"id":"c1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"half"}}]}`,
 		"event: error\n"+`data: {"message":"`+highRiskMessage+`"}`, `data: [DONE]`)
 	a := &scripted{replies: []reply{{200, "text/event-stream", body}}}
 	b := &scripted{replies: []reply{{200, "", chatOK}}}
