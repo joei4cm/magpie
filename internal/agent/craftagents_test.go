@@ -8,7 +8,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/yetone/magpie/internal/catalog"
 	"github.com/yetone/magpie/internal/gateway"
+	"github.com/yetone/magpie/internal/provider"
 )
 
 // craftUser is a config.json as Craft Agents saves one: a workspace, a
@@ -192,6 +194,89 @@ func TestCraftAgents(t *testing.T) {
 	}
 	if f.Get() != "claude-sonnet-5" {
 		t.Fatalf("own model: %q", f.Get())
+	}
+}
+
+// Craft's ModelDefinition defaults supportsThinking to true when missing
+// (#8367): a model that doesn't think still got thinking controls. magpie's
+// models carry supportsThinking for thinking and non-thinking catalog
+// models alike; a ref the catalog doesn't know leaves it out rather than
+// guess, and an older connection file gets the field on the next sync.
+func TestCraftAgentsSupportsThinking(t *testing.T) {
+	home, path := craftHome(t)
+	writeFile(t, catalog.CachePath(), `{"zai":{"models":{"glm-4.6":{"id":"glm-4.6","name":"GLM-4.6"}}},`+
+		`"deepseek":{"name":"DeepSeek","models":{"pro":{"id":"pro","name":"Pro","reasoning_options":[{"type":"effort","values":["low","high"]}]},`+
+		`"flash":{"id":"flash","name":"Flash","reasoning":true}}}}`)
+	catalog.Reset()
+	if err := provider.Save(provider.Provider{ID: "zai", Name: "ZAI", Key: "k", Chat: "http://127.0.0.1:1/v1", Models: []string{"glm-4.6"}}); err != nil {
+		t.Fatal(err)
+	}
+	craftFixture(t, home)
+	a := craftAgents(home)
+	f := a.Field("model")
+	if err := f.Set("magpie/deepseek/pro"); err != nil {
+		t.Fatal(err)
+	}
+	thinks := func(when string) map[string]*bool {
+		t.Helper()
+		got := map[string]*bool{}
+		o := craftOurs(craftRead(t, path))
+		for _, x := range o["models"].([]any) {
+			m := x.(map[string]any)
+			if v, ok := m["supportsThinking"]; ok {
+				b := v.(bool)
+				got[m["id"].(string)] = &b
+			} else {
+				got[m["id"].(string)] = nil
+			}
+		}
+		if len(got) < 3 {
+			t.Fatalf("%s: models %v", when, got)
+		}
+		return got
+	}
+	for name, w := range map[string]bool{"deepseek/pro": true, "deepseek/flash": true, "zai/glm-4.6": false} {
+		v := thinks("set")[name]
+		if v == nil || *v != w {
+			t.Fatalf("set: %s supportsThinking = %v, want %v", name, v, w)
+		}
+	}
+
+	// a ref not in sharedModels (e.g. a model picked before it left the list):
+	// craftModels includes it without guessing supportsThinking
+	raw, err := json.Marshal(craftModels("elsewhere/mystery"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var listed []map[string]any
+	if err := json.Unmarshal(raw, &listed); err != nil {
+		t.Fatal(err)
+	}
+	foundUnknown := false
+	for _, m := range listed {
+		if m["id"] == "elsewhere/mystery" {
+			foundUnknown = true
+			if v, ok := m["supportsThinking"]; ok {
+				t.Fatalf("unknown ref supportsThinking = %v, want absent", v)
+			}
+		}
+	}
+	if !foundUnknown {
+		t.Fatal("unknown ref missing from craftModels")
+	}
+
+	// an older file without the field gets it on Sync
+	m := craftRead(t, path)
+	for _, x := range craftOurs(m)["models"].([]any) {
+		delete(x.(map[string]any), "supportsThinking")
+	}
+	old, _ := json.Marshal(m)
+	writeFile(t, path, string(old))
+	if err := a.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	if v := thinks("sync")["zai/glm-4.6"]; v == nil || *v {
+		t.Fatalf("sync: zai/glm-4.6 supportsThinking = %v, want false", v)
 	}
 }
 

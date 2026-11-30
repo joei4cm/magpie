@@ -70,7 +70,10 @@ func craftDir(at place) string {
 }
 
 // craftModel is a model of magpie's connection, as Craft's ModelDefinition
-// spells one.
+// spells one. supportsThinking defaults to true in Craft when missing
+// (ModelDefinition, packages/shared/src/config/models.ts), so it is written
+// for every catalog model, false included; a ref the catalog doesn't know
+// leaves it out rather than guess (#8367).
 type craftModel struct {
 	ID            string `json:"id"`
 	Name          string `json:"name"`
@@ -79,6 +82,7 @@ type craftModel struct {
 	Provider      string `json:"provider"`
 	ContextWindow int    `json:"contextWindow,omitempty"`
 	Images        bool   `json:"supportsImages,omitempty"`
+	Thinking      *bool  `json:"supportsThinking,omitempty"`
 }
 
 // craftModels are the models picked for Craft Agents, with ref among them
@@ -86,7 +90,7 @@ type craftModel struct {
 func craftModels(ref string) []craftModel {
 	ms := []craftModel{}
 	seen := map[string]bool{}
-	add := func(id, name string, ctx int, images bool) {
+	add := func(id, name string, ctx int, images bool, thinking *bool) {
 		if id == "" || seen[id] {
 			return
 		}
@@ -94,12 +98,13 @@ func craftModels(ref string) []craftModel {
 		if name == "" {
 			name = id
 		}
-		ms = append(ms, craftModel{ID: id, Name: name, ShortName: name, Provider: "pi", ContextWindow: ctx, Images: images})
+		ms = append(ms, craftModel{ID: id, Name: name, ShortName: name, Provider: "pi", ContextWindow: ctx, Images: images, Thinking: thinking})
 	}
 	for _, m := range sharedModels("craft-agents") {
-		add(m.ID, m.Name, m.Context, m.Images)
+		thinking := m.Reasoning || len(m.Efforts) > 0
+		add(m.ID, m.Name, m.Context, m.Images, &thinking)
 	}
-	add(ref, "", 0, false)
+	add(ref, "", 0, false, nil)
 	return ms
 }
 
