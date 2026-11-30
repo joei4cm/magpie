@@ -120,9 +120,10 @@ type pluginEntryJSON struct {
 	// which its row shows when the community's list doesn't name it
 	OwnName string `json:"ownName,omitempty"`
 	// Commit is the commit of its repository a git one was installed at,
-	// and Head the commit the repository was at when last asked (asking
-	// it again is /api/plugins/git's): an update is out only when they
-	// differ, whatever the version in its package.json says
+	// and Head the commit the repository was at when last asked: the last
+	// look's answer (plugin-updates.json) till /api/plugins/git asks it
+	// again; an update is out only when they differ, whatever the version
+	// in its package.json says
 	Commit string `json:"commit,omitempty"`
 	Head   string `json:"head,omitempty"`
 	// Moved are the built-in subscriptions moved onto it, which stop
@@ -321,6 +322,17 @@ func pluginsState(ctx context.Context, w Windows) pluginsJSON {
 	answered := plugin.Answered()
 	// npm's newest, as it said last: asking it again is /api/plugins/npm's
 	known := plugin.InfoCached(npmNames(l.Plugins))
+	// a git one's last commit, as the last look found it: plugin-updates.json
+	// keeps it, and the sidebar's dot counts it. GitHeadCached only knows what
+	// this process asked /api/plugins/git, so a page opened before that answer
+	// comes, or where GitHub can't be asked, still offers the update the dot
+	// promises (#8282).
+	waitingHeads := map[string]string{}
+	for _, w := range plugin.PendingUpdates().Waiting {
+		if w.Git {
+			waitingHeads[w.Spec] = w.Latest
+		}
+	}
 	mws := middleware.States()
 	gws := plugin.GatewayStates(ctx)
 	var agentErrs map[string]string
@@ -352,6 +364,9 @@ func pluginsState(ctx context.Context, w Windows) pluginsJSON {
 		if plugin.IsGit(e.Spec) {
 			j.Package = plugin.Name(e.Spec)
 			j.Commit, j.Head = plugin.ShortCommit(plugin.GitCommit(e.Spec)), plugin.ShortCommit(plugin.GitHeadCached(e.Spec))
+			if j.Head == "" {
+				j.Head = plugin.ShortCommit(waitingHeads[e.Spec])
+			}
 		}
 		if u, ok := plugin.LastUpdated(plugin.Name(e.Spec), time.Now().Add(-autoUpdatedFor)); ok && !plugin.IsPath(e.Spec) {
 			j.AutoUpdated = &u
