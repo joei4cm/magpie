@@ -31,6 +31,10 @@ import (
 //     its Thinking Level (fetchModelReasoning, ui/desktop/src/components/
 //     settings/models/modelInterface.ts); a model declared without it is
 //     taken for one that doesn't think.
+//   - supports_vision (crates/oi-kit-provider-types/src/base.rs, read in
+//     crates/oi-kit-providers/src/openai.rs with unwrap_or_default) tells
+//     goose whether the model accepts images; left out it defaults to false
+//     and goose drops images before they reach the gateway (#8365).
 //
 // dynamic_models false keeps goose to this list rather than the gateway's
 // /v1/models (every model, none of their windows), and
@@ -119,7 +123,7 @@ func gooseProviderPath(cfg string) string {
 func gooseProviderJSON(at place) map[string]any {
 	models := []map[string]any{}
 	for _, m := range sharedModels("goose") {
-		e := map[string]any{"name": m.ID, "reasoning": gooseThinks.MatchString(m.ID)}
+		e := map[string]any{"name": m.ID, "reasoning": gooseThinks.MatchString(m.ID), "supports_vision": m.Images}
 		if m.Context > 0 {
 			e["context_limit"] = m.Context
 		}

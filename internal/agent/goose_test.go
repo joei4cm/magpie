@@ -183,6 +183,67 @@ func TestGooseRunsOnMagpie(t *testing.T) {
 	}
 }
 
+// Goose defaults a missing supports_vision to false and drops images before
+// they reach the gateway (#8365). Both a fresh write and syncing an older
+// custom provider file carry supports_vision from the catalog.
+func TestGooseVisionCapabilities(t *testing.T) {
+	home := syncHome(t)
+	t.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming"))
+	writeFile(t, catalog.CachePath(), `{"zai":{"models":{"glm-4.6":{"id":"glm-4.6","name":"GLM-4.6","modalities":{"input":["text","image"]}}}},"openai":{"models":{"gpt-5.5":{"id":"gpt-5.5","name":"GPT-5.5","modalities":{"input":["text"]}}}}}`)
+	catalog.Reset()
+	if err := provider.Save(provider.Provider{ID: "oa", Name: "OA", Key: "k", Chat: "http://127.0.0.1:1/v1", Models: []string{"gpt-5.5"}}); err != nil {
+		t.Fatal(err)
+	}
+	a := goose(home, filepath.Join(home, ".config"))
+	if err := a.Field("model").Set("magpie/relay/glm-4.6"); err != nil {
+		t.Fatal(err)
+	}
+	file := gooseProviderPath(a.Path)
+	check := func(when string) {
+		t.Helper()
+		var got struct {
+			Models []struct {
+				Name   string `json:"name"`
+				Vision *bool  `json:"supports_vision"`
+			} `json:"models"`
+		}
+		raw := readFile(file)
+		if err := json.Unmarshal([]byte(raw), &got); err != nil {
+			t.Fatal(err)
+		}
+		seen := map[string]*bool{}
+		for _, model := range got.Models {
+			seen[model.Name] = model.Vision
+		}
+		for name, want := range map[string]bool{"relay/glm-4.6": true, "oa/gpt-5.5": false} {
+			if v := seen[name]; v == nil || *v != want {
+				t.Errorf("%s: %s supports_vision = %v, want %v; file: %s", when, name, v, want, raw)
+			}
+		}
+	}
+	check("set")
+
+	// Simulate the file an older magpie wrote, without supports_vision.
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(readFile(file)), &doc); err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range doc["models"].([]any) {
+		delete(item.(map[string]any), "supports_vision")
+	}
+	old, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, old, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	check("sync")
+}
+
 // goose sends no User-Agent, so the key magpie hands it is the one that
 // names it (#1083, EZN7L2C3: Goose's requests showed as "your agent" on
 // Routing and "other" in Usage). A custom provider an older magpie wrote
