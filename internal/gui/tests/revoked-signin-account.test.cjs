@@ -25,6 +25,7 @@ const codex = (logins) => ({
 function serve(lang, logins, posts) {
   const providers = () => ({ providers: [codex(logins)], presets: [], excluded: [], gateway: { running: true, window: true }, plugins: [], onPlugins: [] });
   const state = { agents: [], profiles: [], settings: { lang, theme: "light" } };
+  const signIn = { id: "s1", agent: "codex", state: "waiting", linkOnly: true, url: "https://auth.openai.test/authorize" };
   return async (route) => {
     const url = new URL(route.request().url());
     const json = (data) => route.fulfill({ json: data });
@@ -37,10 +38,10 @@ function serve(lang, logins, posts) {
     if (route.request().method() === "POST") {
       const body = route.request().postDataJSON();
       posts.push({ path: url.pathname, body });
-      if (url.pathname === "/api/signin") return json({ id: "s1", agent: "codex", state: "waiting", url: "https://auth.openai.test/authorize" });
+      if (url.pathname === "/api/signin") return json(signIn);
       return json(providers());
     }
-    if (url.pathname.startsWith("/api/signin/")) return json({ id: "s1", agent: "codex", state: "waiting", url: "https://auth.openai.test/authorize" });
+    if (url.pathname.startsWith("/api/signin/")) return json(signIn);
     if (url.pathname.startsWith("/api/")) return json({});
     const file = path.join(assets, url.pathname === "/" ? "index.html" : url.pathname);
     const contentType = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png" }[path.extname(file)];
@@ -133,6 +134,54 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
           assert.equal(await row.locator(".using", { hasText: w.required }).count(), 0);
           assert.deepEqual(errors, []);
           await page.context().close();
+        });
+      }
+    }
+  });
+}
+
+for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
+  test(engine + ": renewing a saved ChatGPT account brings its sign-in into view", async (t) => {
+    const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
+    t.after(() => browser.close());
+    const user = "expired@example.com";
+    const logins = [
+      { user: "active@example.com", plan: "Plus", active: true, on: true },
+      { user, plan: "Pro", on: true, lapsed: user + "'s sign-in has expired — add the account again to use it" },
+      ...Array.from({ length: 6 }, (_, i) => ({ user: `other-${i}@example.com`, plan: "Plus", on: true })),
+    ];
+    for (const [lang, words] of Object.entries(W)) {
+      for (const action of ["required", "again"]) {
+        await t.test(`${lang}: ${words[action]}`, async (t) => {
+          const page = await browser.newPage({ viewport: { width: 1012, height: 552 }, reducedMotion: "reduce" });
+          t.after(() => page.close());
+          page.setDefaultTimeout(5000);
+          const posts = [];
+          await page.route("**/*", serve(lang, logins, posts));
+          let release;
+          const pending = new Promise((resolve) => { release = resolve; });
+          await page.route("**/api/signin", async (route) => { await pending; await route.fallback(); });
+          await page.goto("http://magpie.test/?view=providers");
+          await page.locator('.row.provider[data-id="codex"]').click();
+          const row = page.locator(`.accts [data-account-id="${user}"]`);
+          const trigger = row.getByRole("button", { name: words[action], exact: true });
+          const panel = page.locator("#modal .accts .signing");
+          const inView = (el) => {
+            const r = el.getBoundingClientRect(), view = el.closest(".ebody").getBoundingClientRect();
+            return r.top >= view.top && r.bottom <= view.bottom;
+          };
+          try {
+            if (action === "required") await trigger.press("Enter");
+            else await trigger.click();
+            assert.ok(await panel.locator(".tt .n").evaluate(inView), "the starting sign-in is visible while the request is pending");
+          } finally { release(); }
+          const open = panel.locator(".signlink > button.link");
+          assert.ok(await open.evaluate(inView), "the sign-in link can be opened without scrolling");
+          assert.deepEqual(posts.filter((p) => p.path === "/api/signin").map((p) => p.body), [{ agent: "codex", user }]);
+          await Promise.all([page.waitForResponse("**/api/open"), open.click()]);
+          assert.deepEqual(posts.find((p) => p.path === "/api/open").body, { url: "https://auth.openai.test/authorize" });
+          await Promise.all([page.waitForResponse("**/api/signin/s1/cancel"), panel.locator(":scope > button.text").click()]);
+          await panel.waitFor({ state: "detached" });
         });
       }
     }

@@ -13004,7 +13004,7 @@ const AGY_RISK = "Google may suspend an Antigravity account it sees used from an
 const hasLogins = (agent) => providers?.providers?.some((p) => p.account?.agent === agent && p.account.logins?.length);
 
 async function startSignIn(agent, risky, site, o = {}) {
-  if (signingOpen()) api("signin/" + signing.id + "/cancel", {}).catch(() => {});
+  if (signingOpen()) stopSignIn();
   if (signing?.behind) api("signin/" + signing.behind + "/cancel", {}).catch(() => {});
   if (subOf(agent)?.risk && !risky && !o.user && !hasLogins(agent)) {
     signing = { agent, state: "risk", forUser: o.user, picked: o.proxy };
@@ -13958,28 +13958,27 @@ function renderAccounts(a, p) {
     const held = capHeldOf(quota?.[l.user], capFor);
     if (held) line.append(capHeldNote(held, held.cap, several, direct, !p?.capStop && p?.fallback?.length));
     line.append(el("span", "grow"));
-    if (unusable(l)) {
+    const claudeLapsed = unusable(l), reimport = !claudeLapsed && l.accessOnly && l.lapsed;
+    if (claudeLapsed || reimport || signedOut(l)) {
       row.classList.add("signed-out");
-      line.append(el("span", "using", t("Sign-in required")));
-      const again = el("button", "text", t("Sign in again"));
-      again.onclick = () => l.token ? startClaudeToken() : startSignIn(a.agent, false, undefined, { user: l.user });
-      line.append(again);
+      const required = el("button", "using", t(reimport ? "Access expired" : "Sign-in required"));
+      const again = el("button", "text", t(reimport ? "Import again" : "Sign in again"));
+      required.onclick = again.onclick = async (e) => {
+        const go = scrollOnPurpose(e);
+        if (reimport) await startImport(a.agent, true);
+        else if (claudeLapsed && l.token) await startClaudeToken();
+        else startSignIn(a.agent, false, againSite(l), { user: l.user });
+        // The sign-in is below the whole account list. Show its first step
+        // straight away, even while the vendor's sign-in request is pending.
+        const panel = go && $("#accountSignIn");
+        if (panel) {
+          if (!panel.contains(document.activeElement)) panel.focus(NO_SCROLL);
+          panel.scrollIntoView({ block: "center" });
+        }
+      };
+      line.append(required, again);
       // the one Claude Code is signed in to can't be forgotten (ForgetLogin)
-      if (!l.active) {
-        line.append(forgetOf());
-      }
-    } else if (l.accessOnly && l.lapsed) {
-      row.classList.add("signed-out");
-      line.append(el("span", "using", t("Access expired")));
-      const again = el("button", "text", t("Import again"));
-      again.onclick = () => startImport(a.agent, true);
-      line.append(again, forgetOf(true));
-    } else if (signedOut(l)) {
-      row.classList.add("signed-out");
-      line.append(el("span", "using", t("Sign-in required")));
-      const again = el("button", "text", t("Sign in again"));
-      again.onclick = () => startSignIn(a.agent, false, againSite(l), { user: l.user });
-      line.append(again, forgetOf(true));
+      if (!claudeLapsed || !l.active) line.append(forgetOf(!claudeLapsed));
     } else if (l.active && kept && l.user !== firstUser) {
       // signed in to, kept so, and tried at its place in the order
       const signed = el("span", "using", l.paused ? t("Paused") : t("Signed in"));
@@ -14152,7 +14151,7 @@ function renderAccounts(a, p) {
   if (pv.codexDaemon) list.append(renderCodexDaemon(pv.codexDaemon));
   if (pv.codexApp) list.append(renderCodexApp(pv.codexApp));
   if (pv.codexProjects) import("./codexprojects.js").then(() => list.append(codexProjectsNote(codexNote, accountAction)), () => {});
-  if (signing?.agent === a.agent) list.append(renderSigning(sub));
+  if (signing?.agent === a.agent) list.append(Object.assign(renderSigning(sub), { id: "accountSignIn", tabIndex: -1 }));
   else {
     list.append(addRow(t(sub.single && sub.plugin ? "Sign in again" : sub.single ? "Sign in to another {name} account" : sub.plugin?.keys ? "Add another key" : "Add another {name} account", { name: sub.name }), () => startSignIn(a.agent)));
     if (sub.importable) {

@@ -116,7 +116,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         // Bob, signed in to again: through his own proxy, his name sent
         await page.locator(".row.provider", { hasText: "Claude" }).first().click();
         const bob = page.locator(".editor .accts .acc", { hasText: "bob@example.com" });
-        await bob.locator("button", { hasText: w.again }).click();
+        await bob.getByRole("button", { name: w.again, exact: true }).click();
         const box = page.locator(".editor .signing");
         const via = box.locator(".acts .via");
         await via.waitFor();

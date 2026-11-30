@@ -40,6 +40,7 @@ function serve(lang, login, usage, posts) {
     if (url.pathname === "/api/providers") return json(providers());
     if (url.pathname === "/api/groups") return json({ groups: [], pools: [] });
     if (url.pathname === "/api/login/usage") return json(usage);
+    if (url.pathname === "/api/update/using") return json({}); // window activity is independent of the account action
     if (route.request().method() === "POST") {
       const body = route.request().postDataJSON();
       posts.push({ path: url.pathname, body });
@@ -83,6 +84,8 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
           await page.route("**/*", serve(lang, login, usage, posts));
           await page.goto("http://magpie.test/?view=providers");
           await page.locator(".row.provider", { hasText: "Grok" }).click();
+          // The first allowance read replaces the rows, including any button being measured.
+          await page.waitForFunction(() => loginUsage.grok?.at);
           const row = page.locator(".accts .acc", { hasText: USER });
           await row.waitFor();
           return { page, errors, row };
@@ -143,7 +146,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
 
             // Sign in again runs the plugin's sign-in
             posts.length = 0;
-            await page.locator(".accts .acc", { hasText: USER }).getByRole("button", { name: w.again, exact: true }).click();
+            await row.getByRole("button", { name: c.login.own ? w.required : w.again, exact: true }).click();
             for (let i = 0; i < 50 && !posts.some((p) => p.path === "/api/plugin-signin"); i++) await page.waitForTimeout(50);
             assert.deepEqual(posts.map((p) => p.path), ["/api/plugin-signin/prompt", "/api/plugin-signin"]);
             assert.equal(posts[1].body.provider, "grok");
