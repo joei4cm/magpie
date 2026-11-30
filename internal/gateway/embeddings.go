@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/yetone/magpie/internal/access"
+	"github.com/yetone/magpie/internal/catalog"
 	"github.com/yetone/magpie/internal/provider"
 	"github.com/yetone/magpie/internal/usage"
 )
@@ -396,10 +397,10 @@ func resolveRetrievalModel(id, kind string) (provider.Provider, string, bool) {
 		return p, model, true
 	}
 	if strings.Contains(id, "/") {
-		return provider.Provider{}, "", false
+		return usageOnlyRetrieval(id, kind)
 	}
 	for _, p := range provider.All() {
-		if !p.On() || p.DecideOnly() {
+		if !p.On() || p.DecideOnly() || p.ServesNone() {
 			continue
 		}
 		for _, m := range p.PlanRetrieval(kind) {
@@ -409,6 +410,24 @@ func resolveRetrievalModel(id, kind string) (provider.Provider, string, bool) {
 		}
 	}
 	return provider.Provider{}, "", false
+}
+
+// usageOnlyRetrieval is an embedding or rerank model, kind's, of a
+// provider set to Select none (#1818), asked by the "provider/model" id
+// /v1/models lists it by (retrievalObjects). Select none picks among chat
+// models, which these never are, so it keeps them only from their bare
+// id: the provider joins no auto group and serves no chat, classifier,
+// speech or transcription.
+func usageOnlyRetrieval(id, kind string) (provider.Provider, string, bool) {
+	if kind != catalog.ServesEmbedding && kind != catalog.ServesRerank {
+		return provider.Provider{}, "", false
+	}
+	pid, model, _ := strings.Cut(id, "/")
+	p, err := provider.Find(pid)
+	if err != nil || !p.On() || p.DecideOnly() || !p.ServesNone() || !servesKind(kind)(*p, model) {
+		return provider.Provider{}, "", false
+	}
+	return *p, model, true
 }
 
 // retrieveFrom posts body to url as the provider signs its requests, and
