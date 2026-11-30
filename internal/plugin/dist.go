@@ -76,8 +76,12 @@ var (
 )
 
 // errDistUnread is a package the dist branch may have, unknown for the
-// branch not having been read.
-var errDistUnread = errors.New("the community repo's dist branch can't be read")
+// branch not having been read. It says what reaches those addresses: the
+// plugin downloads proxy, which a network where GitHub and jsDelivr are
+// out of reach needs, and which the error named only the two failing
+// URLs without (isguangbo, #8303: a dist-only plugin's install failed in
+// mainland China and the remedy was in Settings).
+var errDistUnread = errors.New("the community repo's dist branch can't be read (the plugin downloads proxy in Settings reaches it: magpie settings set pluginProxy <url>)")
 
 // distFile is a file the index may name: one tarball under tgz/, nothing
 // that leaves the branch or plugins/dist.

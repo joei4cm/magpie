@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -159,5 +160,33 @@ func TestStaleMissingIsUnknownWhileDistUnread(t *testing.T) {
 	distSettled(t)
 	if info := Info(context.Background(), []string{pkg})[pkg]; info.Version != "0.2.0" {
 		t.Fatalf("once the dist branch answered the market says %+v; want its 0.2.0", info)
+	}
+}
+
+// A branch that can't be read says what reaches it: the plugin downloads
+// proxy, which a network where GitHub and jsDelivr are out of reach needs.
+// The error named the two failing URLs and no remedy (isguangbo, #8303:
+// a dist-only plugin's install failed in mainland China).
+func TestDistUnreadNamesThePluginDownloadsProxy(t *testing.T) {
+	sandbox(t)
+	const pkg = "@magpie-community/page-chat"
+	npmHasNothing(t)
+	var fail atomic.Bool
+	fail.Store(true)
+	gatedDist(t, pkg, []string{"0.1.7"}, &fail)()
+	wait := distWait
+	distWait = 0
+	t.Cleanup(func() { distWait = wait })
+	npmEach, npmAll = 5*time.Second, 10*time.Second
+
+	_, err := npmAsk(context.Background(), pkg)
+	if err == nil {
+		t.Fatal("npmAsk with the dist branch failing: no error")
+	}
+	if !errors.Is(err, errDistUnread) {
+		t.Fatalf("npmAsk with the dist branch failing: %v; want errDistUnread", err)
+	}
+	if !strings.Contains(err.Error(), "pluginProxy") {
+		t.Fatalf("the error doesn't name the plugin downloads proxy: %v", err)
 	}
 }
