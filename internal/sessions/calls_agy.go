@@ -60,6 +60,20 @@ func AgyDir() string {
 	return filepath.Join(home, ".gemini", "antigravity-cli")
 }
 
+// AgyACPDir is the data folder an agy ACP server keeps its conversations
+// in when it is started with no --app-data-dir of its own: the app-data
+// dir is relative to the gemini dir, and both default to agy's own
+// folder, so it is ~/.gemini/antigravity-acp (Android Studio's
+// agy_acp_server, started with no arguments at all, writes there).
+// The conversations are laid out as agy's own (brain/<id>/.system_generated/
+// logs/transcript_full.jsonl and conversations/<id>.db), and their calls
+// go to Google, not through magpie, so they are counted from those files
+// (#8355: Android Studio's Antigravity calls were on no usage page).
+func AgyACPDir() string {
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".gemini", "antigravity-acp")
+}
+
 // T3 Code (pingdotgg/t3code) runs agy for each Antigravity instance of
 // its own, as an ACP server on the instance's Google sign-in:
 // `agy acp --gemini-dir <profile> --app-data-dir antigravity-acp`, the
@@ -94,8 +108,9 @@ func t3AgyDirsIn(base string) []string {
 }
 
 // agyDataDirs are the folders agy keeps conversations in on this computer:
-// its own (AgyDir) and each T3 Code profile's (t3AgyDirs).
-func agyDataDirs() []string { return append([]string{AgyDir()}, t3AgyDirs()...) }
+// its own (AgyDir), the one an ACP server uses by default (AgyACPDir) and
+// each T3 Code profile's (t3AgyDirs).
+func agyDataDirs() []string { return append([]string{AgyDir(), AgyACPDir()}, t3AgyDirs()...) }
 
 // agyCallFiles are each conversation's transcript_full.jsonl, in every
 // folder agy keeps them in (agyDataDirs). A file's size and time take in

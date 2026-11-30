@@ -1323,6 +1323,19 @@ a WSL distro keeps its profiles under the distro's `~/.t3`, read with the
 distro's listing as call sources alone (`wslT3Agy`, entries marked
 `callsOnly`; tovelo on Discord, `TestWSLAgyCallsInT3Code`); a
 `$T3CODE_HOME` set in the distro can't be read from Windows.
+
+An agy ACP server's calls are read from the app-data dir it uses by
+default (`AgyACPDir`, `~/.gemini/antigravity-acp`): the dir is relative
+to the gemini dir, and both default to agy's own folder. Android
+Studio's agent panel starts `agy_acp_server.par` with no arguments at
+all, and the calls it made went to Google, not through the gateway, so
+they were counted from those files (Android Studio's Antigravity calls
+were on no usage page, #8355; `TestAgyCallsInTheACPDefaultDir`). The
+folder is laid out as agy's own, so the same transcript is read from it.
+`Found` lists agy for it too, and it is a call source alone: the
+Sessions page doesn't list it, as it doesn't list T3 Code's. The same
+folder in a WSL distro counts with the distro (`wslAgyACP`, entries
+marked `callsOnly`; `TestWSLAgyCallsInTheACPDefaultDir`).
 Verification: `TestAgySessions`, `TestAgyTitleLater`, `TestAgyGrows`,
 `TestAgyTranscript`, `TestAgyFolder`, `TestAgyRowOnly`, on conversations agy 1.3.5 and 1.4.7
 wrote in a sandbox.

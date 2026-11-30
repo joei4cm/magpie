@@ -153,6 +153,22 @@ func wslT3Agy(h WSLHome) []file {
 	return out
 }
 
+// wslAgyACP are the transcripts of an agy ACP server in a distro, in the
+// app-data dir it uses by default (~/.gemini/antigravity-acp, #8355): its
+// calls go to Google, not through magpie, so they are counted from those
+// files. They are call sources alone, as the T3 Code profiles' are: a
+// conversation of an ACP server's isn't resumed with agy.
+func wslAgyACP(h WSLHome) []file {
+	dir := filepath.Join(h.Home, ".gemini", "antigravity-acp")
+	if h.Open != nil {
+		dir = h.Open(dir)
+	}
+	if sameDir(dir, AgyACPDir()) {
+		return nil // a link to this computer's own, read as this computer's
+	}
+	return agyTranscripts(dir)
+}
+
 // wslEntry is a file of a distro's listing, as kept on disk.
 type wslEntry struct {
 	Agent string    `json:"agent"`
@@ -349,6 +365,11 @@ func wslList(gen uint64, done chan struct{}) {
 			l.Files = append(l.Files, wslEntryOf(f))
 		}
 		for _, f := range wslT3Agy(h) {
+			e := wslEntryOf(f)
+			e.CallsOnly = true
+			l.Files = append(l.Files, e)
+		}
+		for _, f := range wslAgyACP(h) {
 			e := wslEntryOf(f)
 			e.CallsOnly = true
 			l.Files = append(l.Files, e)
