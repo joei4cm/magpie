@@ -4134,6 +4134,15 @@ func (h *holdWriter) watch() func() {
 				if time.Since(began) >= keepHeldAfter || h.alive != nil && h.alive.sent {
 					h.keepQuiet()
 				}
+				// a held stream's limit (holdThinking, holdLongest…) is
+				// kept on the clock, not only on the vendor's next write:
+				// a Gemini model that thought aloud and then went quiet was
+				// held past its 4 minutes, with no keepalive to send (a
+				// Gemini stream takes none), until the agent's own idle
+				// timeout ended the request with nothing sent at all
+				if h.stream && !h.passing && !h.whole && h.failure == 0 && !h.handedOver && (h.ctx == nil || h.ctx.Err() == nil) {
+					h.scan()
+				}
 				h.mu.Unlock()
 			case <-deadline:
 				deadline = nil
