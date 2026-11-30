@@ -17,7 +17,8 @@ package agent
 //	"<name>-api-key": "<key, in plain text>"
 //	"<name>-models-config": {"<model id>": {"deploymentUrl": …, "isRegistered": true,
 //	  "isCustomModel": true, "modelCapabilities": {"name": …, "maxInputTokens": …,
-//	  "maxOutputTokens": …, "toolCalling": true, "vision": …}}}
+//	  "maxOutputTokens": …, "toolCalling": true, "vision": …,
+//	  "thinking": …, "supportsReasoningEffort": […]}}}
 //
 // So magpie adds the provider "magpie" there: its catalog, each model at the
 // gateway's /v1/chat/completions, sent with the key as a Bearer token (the
@@ -46,9 +47,12 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strings"
 
 	"github.com/tidwall/gjson"
 	"github.com/yetone/magpie/internal/appdir"
+	"github.com/yetone/magpie/internal/catalog"
 	"github.com/yetone/magpie/internal/edit"
 )
 
@@ -233,14 +237,25 @@ func copilotJBModelsJSON(hidden map[string]bool) map[string]any {
 			output = 16000
 		}
 		output = outputOr(m, min(output, context/4))
+		caps := map[string]any{
+			"name": m.Name, "maxInputTokens": context, "maxOutputTokens": output,
+			"toolCalling": true, "vision": m.Images, "thinking": m.Reasoning || len(m.Efforts) > 0,
+		}
+		var efforts []string
+		for _, e := range m.Efforts {
+			level := catalog.EffortLevel(strings.TrimSpace(e))
+			if level != "" && !slices.Contains(efforts, level) {
+				efforts = append(efforts, level)
+			}
+		}
+		if len(efforts) > 0 {
+			caps["supportsReasoningEffort"] = efforts
+		}
 		out[m.ID] = map[string]any{
-			"deploymentUrl": vscodeURL(),
-			"isRegistered":  !hidden[m.ID],
-			"isCustomModel": true,
-			"modelCapabilities": map[string]any{
-				"name": m.Name, "maxInputTokens": context, "maxOutputTokens": output,
-				"toolCalling": true, "vision": m.Images,
-			},
+			"deploymentUrl":     vscodeURL(),
+			"isRegistered":      !hidden[m.ID],
+			"isCustomModel":     true,
+			"modelCapabilities": caps,
 		}
 	}
 	return out

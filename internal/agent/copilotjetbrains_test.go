@@ -9,7 +9,9 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/yetone/magpie/internal/catalog"
 	"github.com/yetone/magpie/internal/gateway"
+	"github.com/yetone/magpie/internal/provider"
 )
 
 // copilotJBUser is byok.json as the Copilot language server 1.545.1 (in the
@@ -26,11 +28,13 @@ type copilotJBModel struct {
 	IsRegistered      *bool  `json:"isRegistered"`
 	IsCustomModel     *bool  `json:"isCustomModel"`
 	ModelCapabilities struct {
-		Name            string `json:"name"`
-		MaxInputTokens  int    `json:"maxInputTokens"`
-		MaxOutputTokens int    `json:"maxOutputTokens"`
-		ToolCalling     bool   `json:"toolCalling"`
-		Vision          *bool  `json:"vision"`
+		Name            string   `json:"name"`
+		MaxInputTokens  int      `json:"maxInputTokens"`
+		MaxOutputTokens int      `json:"maxOutputTokens"`
+		ToolCalling     bool     `json:"toolCalling"`
+		Vision          *bool    `json:"vision"`
+		Thinking        *bool    `json:"thinking"`
+		Efforts         []string `json:"supportsReasoningEffort"`
 	} `json:"modelCapabilities"`
 }
 
@@ -157,6 +161,71 @@ func TestCopilotJetBrains(t *testing.T) {
 	if err := a.Sync(); err != nil || a.Wired() {
 		t.Fatalf("sync after off: %v %s", err, readFile(path))
 	}
+}
+
+// The language server reads thinking and the selectable effort levels from
+// modelCapabilities, both on connection and when an older file is synced.
+func TestCopilotJetBrainsThinking(t *testing.T) {
+	home := syncHome(t)
+	writeFile(t, catalog.CachePath(), `{"zai":{"models":{
+		"levels":{"id":"levels","reasoning_options":[{"type":"effort","values":["light","high","extra_high"]}]},
+		"thinking":{"id":"thinking","reasoning":true},
+		"plain":{"id":"plain"}}}}`)
+	catalog.Reset()
+	t.Cleanup(catalog.Reset)
+	if err := provider.Save(provider.Provider{ID: "relay", Name: "Relay", Catalog: "zai", Key: "k", Chat: "http://127.0.0.1:1/v1", Models: []string{"levels", "thinking", "plain"}}); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(home, ".config", "github-copilot", "byok.json")
+	a := copilotJetBrainsAt(path, func() bool { return true })
+	if err := a.Apply("provider", magpieID); err != nil {
+		t.Fatal(err)
+	}
+	check := func() {
+		t.Helper()
+		var file map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(readFile(path)), &file); err != nil {
+			t.Fatal(err)
+		}
+		var models map[string]copilotJBModel
+		strictJSON(t, file[copilotJBModels], &models)
+		for id, want := range map[string]bool{"relay/levels": true, "relay/thinking": true, "relay/plain": false} {
+			c := models[id].ModelCapabilities
+			if c.Thinking == nil || *c.Thinking != want {
+				t.Errorf("%s thinking: %v, want %v", id, c.Thinking, want)
+			}
+		}
+		if got := models["relay/levels"].ModelCapabilities.Efforts; !slices.Equal(got, []string{"low", "high", "xhigh"}) {
+			t.Errorf("levels: %v", got)
+		}
+		if got := models["relay/plain"].ModelCapabilities.Efforts; len(got) != 0 {
+			t.Errorf("plain model has levels: %v", got)
+		}
+	}
+	check()
+	// An old byok file does not have either field; sync replaces the models.
+	var file map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(readFile(path)), &file); err != nil {
+		t.Fatal(err)
+	}
+	var models map[string]map[string]any
+	if err := json.Unmarshal(file[copilotJBModels], &models); err != nil {
+		t.Fatal(err)
+	}
+	for _, model := range models {
+		caps := model["modelCapabilities"].(map[string]any)
+		delete(caps, "thinking")
+		delete(caps, "supportsReasoningEffort")
+	}
+	file[copilotJBModels], _ = json.Marshal(models)
+	b, _ := json.Marshal(file)
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	check()
 }
 
 // With no byok.json yet (Copilot never given a key), magpie's makes it as
