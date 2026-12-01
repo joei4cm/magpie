@@ -3592,8 +3592,11 @@ magpie://import?name=Acme%20Relay&chat=https://api.acme.example/v1&anthropic=htt
 ```
 
 Opening one brings up magpie with what the link would add: the name, the
-hosts your prompts and key would go to, the models. Nothing is saved until
-you press *Add*. `magpie import <link>` does the same in a terminal.
+hosts your prompts and key would go to, the models and any auto-include
+rules. Nothing is saved until you press *Add*. `magpie import <link>` does
+the same in a terminal. A relay whose key serves more than the default 24
+models can use `include=*`; the first fetch takes every listed model, and a
+later fetch takes new matches too.
 
 | Parameter   | Meaning                                                            |
 | ----------- | ------------------------------------------------------------------ |
@@ -3606,7 +3609,8 @@ you press *Add*. `magpie import <link>` does the same in a terminal.
 | `responses` | OpenAI Responses base URL (`…/v1`)                                 |
 | `anthropic` | Anthropic Messages base URL (the root, without `/v1`)              |
 | `gemini`    | Google Gemini API base URL (`…/v1beta`), as the app's editor and the TUI take one |
-| `models`    | model ids to expose, comma separated                               |
+| `models`    | model ids to expose, comma separated; `all` or `-` leaves the picks empty (the default list, not a model named `all`) |
+| `include`   | auto-include rules, comma separated: globs with `*` or `re:` regular expressions. Newly listed models that match are exposed automatically. `auto_include` and `auto-include` are accepted aliases |
 | `catalog`   | models.dev provider id, for model names and reasoning levels       |
 | `website`, `keys` | the vendor's site and its API-key page (https)               |
 | `icon`      | an https picture of the vendor's own (PNG, JPEG, GIF, WebP, ICO, SVG, at most 1 MB). magpie downloads it once, after you confirm the import, into its icons folder; without one it falls back to the catalog's logo or a plain mark |

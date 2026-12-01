@@ -166,6 +166,38 @@ func TestParseImportGemini(t *testing.T) {
 	}
 }
 
+func TestParseImportInclude(t *testing.T) {
+	q := url.Values{
+		"name":    {"My Relay"},
+		"chat":    {"https://relay.example/v1"},
+		"include": {" gpt-* , re:claude-.* ,gpt-*"},
+	}
+	p, err := ParseImport("magpie://import?" + q.Encode())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"gpt-*", "re:claude-.*"}; !slices.Equal(p.AutoInclude, want) {
+		t.Fatalf("auto-include %q, want %q", p.AutoInclude, want)
+	}
+	for _, key := range []string{"auto_include", "auto-include"} {
+		q = url.Values{"name": {"My Relay"}, "chat": {"https://relay.example/v1"}, key: {"*"}}
+		if p, err = ParseImport("magpie://import?" + q.Encode()); err != nil || !slices.Equal(p.AutoInclude, []string{"*"}) {
+			t.Errorf("%s: %v %v", key, p.AutoInclude, err)
+		}
+	}
+	for _, rule := range []string{"not-a-rule", "re:("} {
+		q.Set("include", rule)
+		if _, err = ParseImport("magpie://import?" + q.Encode()); err == nil {
+			t.Errorf("include %q accepted", rule)
+		}
+	}
+	q.Set("include", "*")
+	q.Set("models", "all")
+	if p, err = ParseImport("magpie://import?" + q.Encode()); err != nil || len(p.Models) != 0 {
+		t.Errorf("models=all: %v %v", p.Models, err)
+	}
+}
+
 func TestParseImportRejects(t *testing.T) {
 	for _, link := range []string{
 		"https://usemagpie.ai/import?preset=deepseek",

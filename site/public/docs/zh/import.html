@@ -187,7 +187,8 @@
       <tr><td><code>anthropic</code></td><td>Anthropic Messages 的 base URL：根地址，不带 <code>/v1</code>。</td></tr>
       <tr><td><code>gemini</code></td><td>Google Gemini API 的 base URL，以 <code>/v1beta</code> 结尾，和应用内编辑器、TUI 里填的是同一个。</td></tr>
       <tr><td><code>key</code></td><td>用户的 API 密钥。不填的话，用户在对话框里自己粘贴。</td></tr>
-      <tr><td><code>models</code></td><td>提供给 Agent 的模型 id，用逗号分隔。不填时，magpie 会列出你的 <code>/v1/models</code> 返回的模型。</td></tr>
+      <tr><td><code>models</code></td><td>提供给 Agent 的模型 id，用逗号分隔。<code>all</code> 或 <code>-</code> 表示不预选模型，与省略相同；不会把 <code>all</code> 当作模型名。</td></tr>
+      <tr><td><code>include</code></td><td>自动纳入规则，用逗号分隔：带 <code>*</code> 的 glob 或 <code>re:</code> 正则表达式。之后新上架且匹配的模型会自动开放。也接受 <code>auto_include</code> 和 <code>auto-include</code>。用 <code>include=*</code> 可开放密钥提供的所有模型，包括默认 24 个之后的模型。</td></tr>
       <tr><td><code>id</code></td><td>Agent 在 <code>id/model</code> 里用的 id。默认取名称的小写加连字符形式（<code>Acme Relay</code> → <code>acme-relay</code>）。</td></tr>
       <tr><td><code>catalog</code></td><td>一个 <a href="https://models.dev">models.dev</a> 供应商 id，用它的元数据，比如转发 OpenAI 模型的服务可以填 <code>openai</code>。它提供：显示名、上下文长度（会写进支持该设置的 agent）、推理档位和是否支持图片；供应商自己的 <code>/models</code> 读不到时的模型列表；以及每 token 价格，用量页据此估算美元费用。可以用逗号填多个 id：它们的模型合在一起，同一个模型以排在前面的为准。</td></tr>
       <tr><td><code>website</code></td><td>你的网站（https），显示在供应商页面上。</td></tr>

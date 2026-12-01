@@ -980,8 +980,11 @@ func announce(id string) error {
 	defer cancel()
 	if saved.ListsOff() {
 		// its list is never asked for: the models given by id are its
-	} else if ms, err := saved.Fetch(ctx); err == nil {
+	} else if ms, _, taken, err := saved.RefetchTaking(ctx); err == nil {
 		fmt.Println(green.Render("✓"), len(ms), "models from", fetchedFrom(*saved))
+		if len(taken) > 0 {
+			fmt.Println(green.Render("✓"), "newly listed, taken by its auto-include rules:", strings.Join(taken, ", "))
+		}
 	} else if !saved.DecideOnly() {
 		// the URLs asked and what they said; the base stays as given
 		fmt.Println(amber.Render("!"), muted.Render(err.Error()))

@@ -27,6 +27,7 @@ import (
 //	gemini     Google Gemini API base URL (…/v1beta), as the app's editor
 //	           and the TUI take one (#1346, #2201)
 //	models     model ids to show agents, comma separated
+//	include    auto-include rules, comma separated; newly listed matches are exposed
 //	catalog    models.dev provider id, for names and reasoning levels
 //	website    the vendor's site; keys: where keys are made
 //	icon       an https picture of the vendor's own, fetched only after the
@@ -168,12 +169,24 @@ func importFromQuery(q url.Values) (Provider, error) {
 	if len(p.Key) > 4096 || strings.ContainsFunc(p.Key, func(r rune) bool { return r < ' ' || r == 0x7f }) {
 		return Provider{}, errors.New("the link's key is not a key")
 	}
-	for _, m := range strings.Split(q.Get("models"), ",") {
+	models := get("models")
+	if models == "all" || models == "-" {
+		models = ""
+	}
+	for _, m := range strings.Split(models, ",") {
 		if m = strings.TrimSpace(m); m != "" && len(p.Models) < 200 {
 			p.Models = append(p.Models, m)
 		}
 	}
-	return p, nil
+	include := get("include")
+	if include == "" {
+		include = get("auto_include")
+	}
+	if include == "" {
+		include = get("auto-include")
+	}
+	p.AutoInclude, err = CleanAutoInclude(strings.Split(include, ","))
+	return p, err
 }
 
 // linkBalance sets the balance query a link names: an https URL on one of

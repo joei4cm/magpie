@@ -2297,6 +2297,9 @@ func providerRoutes(mux *http.ServeMux, w Windows) {
 			// New is set by the editor's Add: the provider is one more, never
 			// one replacing the provider that has its id or name
 			New bool `json:"new"`
+			// FromLink is an import dialog's Add or Replace: its auto-include
+			// rules are the link's, not the saved provider's (#8462)
+			FromLink bool `json:"fromLink"`
 			// ClearBalanceToken drops the saved balance token, which a
 			// blank one in the form otherwise keeps
 			ClearBalanceToken bool `json:"clearBalanceToken"`
@@ -2589,6 +2592,7 @@ func providerRoutes(mux *http.ServeMux, w Windows) {
 			if pr, err := provider.FromPreset(in.Preset); err == nil && in.Chat == "" && in.Responses == "" && in.Anthropic == "" && in.Gemini == "" {
 				pr.Key, pr.Models, pr.Fallback, pr.Headers, pr.BalanceToken, pr.Contexts = in.Key, in.Models, in.Fallback, in.Headers, in.BalanceToken, in.Contexts
 				pr.MaxImages = in.MaxImages
+				pr.AutoInclude = in.AutoInclude
 				pr.ZhipuTeam = in.ZhipuTeam
 				pr.NoModels = in.NoModels
 				pr.BestInFamily = in.BestInFamily
@@ -3097,8 +3101,12 @@ func providerRoutes(mux *http.ServeMux, w Windows) {
 						in.AuthHeader = old.AuthHeader
 					}
 					// its list's schedule and rules are set on their own, from
-					// the CLI (#2135)
-					in.RefreshEvery, in.AutoInclude = old.RefreshEvery, old.AutoInclude
+					// the CLI (#2135); an import replaces the rules with the
+					// link's (#8462)
+					in.RefreshEvery = old.RefreshEvery
+					if !req.FromLink {
+						in.AutoInclude = old.AutoInclude
+					}
 					in.KeepLogin = old.KeepLogin // set on its own, with keeplogin
 					in.KeepLoginAs = old.KeepLoginAs
 					in.SwitchOnly, in.RestartApp = old.SwitchOnly, old.RestartApp // switchonly, restartapp
@@ -3238,8 +3246,8 @@ func providerRoutes(mux *http.ServeMux, w Windows) {
 				}
 				var wg sync.WaitGroup
 				wg.Go(func() { provider.PrefillNewKeys(ctx, had, in.ID) })
-				if old == nil || old.Key != p.Key {
-					if _, err := p.Fetch(ctx); err != nil {
+				if req.FromLink || old == nil || old.Key != p.Key {
+					if _, _, _, err := p.RefetchTaking(ctx); err != nil {
 						// a key its vendor's other place keeps (Sidrune AI's
 						// China key at Global): the provider moves there
 						if q, at := provider.MoveToKeyPlace(ctx, *p, err); at != "" {

@@ -11140,7 +11140,8 @@ A link either names one of magpie’s presets, which already knows the vendor’
 | `anthropic` | Anthropic Messages base URL: the root, without `/v1`. |
 | `gemini` | Google Gemini API base URL, ending in `/v1beta`, as the app’s editor and the TUI take one. |
 | `key` | The user’s API key. Leave it out and the user pastes one in the dialog. |
-| `models` | Model ids to offer the agents, comma separated. Without it, magpie lists the models your `/v1/models` returns. |
+| `models` | Model ids to offer the agents, comma separated. `all` or `-` leaves the picks empty, the same as omitting it; it does not name a model called `all`. |
+| `include` | Auto-include rules, comma separated: globs with `*` or `re:` regular expressions. Newly listed models that match are exposed automatically. `auto_include` and `auto-include` are accepted aliases. Use `include=*` to expose every model a key serves, including those past the default 24. |
 | `id` | The id agents use in `id/model`. Defaults to the name, lowercased with dashes (`Acme Relay` → `acme-relay`). |
 | `catalog` | A [models.dev](https://models.dev) provider id whose metadata applies, e.g. `openai` for a relay of OpenAI models: display names, context sizes (written into the agents that take them), reasoning levels and image input; the model list when the provider’s own `/models` can’t be read; and per-token prices, which the Usage page turns into a cost estimate in USD. Several ids may be given, comma-separated: their models are combined, and where two know the same model the first one’s entry is used. |
 | `website` | Your site (https). Shown on the provider’s page. |

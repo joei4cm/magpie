@@ -187,7 +187,8 @@
       <tr><td><code>anthropic</code></td><td>Anthropic Messages のベース URL：<code>/v1</code> を含まないルート。</td></tr>
       <tr><td><code>gemini</code></td><td>Google Gemini API のベース URL。<code>/v1beta</code> で終わり、アプリのエディターや TUI に入力するものと同じです。</td></tr>
       <tr><td><code>key</code></td><td>ユーザーの API キー。省略すると、ユーザーがダイアログに貼り付けます。</td></tr>
-      <tr><td><code>models</code></td><td>エージェントに提供するモデル id（カンマ区切り）。省略すると、magpie はあなたの <code>/v1/models</code> が返すモデルを一覧にします。</td></tr>
+      <tr><td><code>models</code></td><td>エージェントに提供するモデル id（カンマ区切り）。<code>all</code> または <code>-</code> はモデルを事前選択しないことを意味し、省略したときと同じです。<code>all</code> というモデル名にはなりません。</td></tr>
+      <tr><td><code>include</code></td><td>自動追加ルール（カンマ区切り）：<code>*</code> を含む glob、または <code>re:</code> 正規表現。後から追加され、一致したモデルは自動的に公開されます。<code>auto_include</code> と <code>auto-include</code> もエイリアスとして使えます。<code>include=*</code> で、既定の 24 個を超えるものも含め、キーが提供するすべてのモデルを公開できます。</td></tr>
       <tr><td><code>id</code></td><td>エージェントが <code>id/model</code> で使う id。デフォルトは名前を小文字にしてハイフンでつないだもの（<code>Acme Relay</code> → <code>acme-relay</code>）。</td></tr>
       <tr><td><code>catalog</code></td><td>メタデータを適用する <a href="https://models.dev">models.dev</a> のプロバイダ id。たとえば OpenAI モデルを中継するサービスなら <code>openai</code>。提供されるのは、表示名、コンテキスト長（対応するエージェントに書き込まれます）、推論レベル、画像入力の可否、プロバイダ自身の <code>/models</code> が読めないときのモデル一覧、そしてトークンあたりの価格です。価格は使用量ページで USD の概算コストになります。カンマ区切りで複数の id を指定でき、それぞれのモデルがまとめられます。同じモデルが複数にある場合は先に書いたものが使われます。</td></tr>
       <tr><td><code>website</code></td><td>あなたのサイト（https）。プロバイダのページに表示されます。</td></tr>

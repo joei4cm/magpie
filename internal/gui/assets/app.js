@@ -6416,7 +6416,7 @@ function renderProviders(quiet) {
   renderMovable();
   renderProviderDiscovery();
   dialog = renderAdd() || dialog;
-  if (importing) dialog = renderImport(importing);
+  if (importing) dialog = globalThis.renderImport?.(importing);
   if (importingApps) dialog = renderImportApps(importingApps);
   keptIcons = null;
   markUpstream();
@@ -11108,76 +11108,6 @@ function importAppRow(ia, s, it, recount, boxes) {
   row.append(box, icon(p.icon || "generic"), who);
   if (tag) row.append(tag);
   return row;
-}
-
-// renderImport: what a magpie://import link would add, for the user to
-// check. Nothing is saved until they press Add; the key stays hidden unless
-// they ask to see it.
-function renderImport(im) {
-  const ed = el("div", "editor new import");
-  ed.onclick = (e) => e.stopPropagation();
-  const p = im.provider || {};
-  const h = el("div", "ehead");
-  h.append(icon(p.icon || "generic"), el("b", "", im.error ? t("Import link") : p.name));
-  if (!im.error) h.append(el("span", "note", t("from a link")));
-  ed.append(h);
-  const bar = el("div", "bar");
-  bar.append(el("span", "grow"));
-  const cancel = el("button", "text", t(im.error ? "Close" : "Cancel"));
-  cancel.onclick = cancelEdit;
-  bar.append(cancel);
-  if (im.error) {
-    ed.append(el("div", "warnbox", t("This link can't be imported: {e}", { e: im.error })), bar);
-    return ed;
-  }
-
-  const hosts = [...new Set([p.chat, p.responses, p.anthropic, p.gemini].filter(Boolean).map(hostOf))];
-  ed.append(el("div", "warnbox", t("Added from a link. Your prompts and this key will go to {hosts}; add it only if you trust the site that sent you here.", { hosts: hosts.join(", ") })));
-
-  const name = input(im.name ?? p.name, t("e.g. My Relay"));
-  name.oninput = () => { im.name = name.value; };
-  ed.append(...field(t("Name"), name));
-
-  const key = input(im.key ?? p.key ?? "", t(p.key ? "" : "paste an API key"), "password");
-  key.oninput = () => { im.key = key.value; };
-  key.onkeydown = (e) => { e.stopPropagation(); if (e.key === "Enter") add(); else if (e.key === "Escape") cancelEdit(); };
-  const side = el("div", "side");
-  const eye = el("button", "text", t("Show"));
-  eye.onclick = () => { const on = key.type === "password"; key.type = on ? "text" : "password"; eye.textContent = t(on ? "Hide" : "Show"); };
-  side.append(eye);
-  if (p.keysUrl && !p.key) { const b = el("button", "link", t("Get a key ↗")); b.onclick = () => api("open", { url: p.keysUrl }); side.append(b); }
-  const keyWrap = el("div", "pair");
-  keyWrap.append(key, side);
-  ed.append(...field(t("API key"), keyWrap, p.key ? t("From the link. Kept in ~/.config/magpie/providers.json, readable by you alone.") : ""));
-
-  ed.append(...field(t("Endpoints"), renderEndpoints(null, p), ""));
-  if (p.models?.length) {
-    const chips = el("div", "mchips");
-    for (const m of p.models) {
-      const c = el("span", "mchip on", m);
-      if (namedFree(m)) c.append(freeBadge(false));
-      chips.append(c);
-    }
-    ed.append(...field(t("Models"), chips, ""));
-  }
-  if (p.balanceURL) ed.append(...field(t("Balance URL"), el("code", "imp-bal", [p.balanceMethod, p.balanceURL, p.balancePath].filter(Boolean).join(" ")), ""));
-  if (im.replaces) ed.append(edAligned(el("div", "warnbox soft", t("Replaces your {name}, key and all.", { name: im.replaces }))));
-
-  // icon= over the catalog's or preset's, fetched once the dialog is open
-  if (p.iconUrl) fetchImportIcon(p, h, ed);
-
-  const addBtn = el("button", "text primary", t(im.replaces ? "Replace" : "Add"));
-  const add = () => {
-    const n = (im.name ?? p.name).trim();
-    if (!n) { name.focus(); return status(t("Give it a name"), "warn"); }
-    saving(addBtn, t(im.replaces ? "Replacing…" : "Adding…"));
-    providerAction("save", { ...p, name: n, key: (im.key ?? p.key ?? "").trim() }, t("{name} added", { name: n }));
-  };
-  addBtn.onclick = add;
-  bar.append(addBtn);
-  ed.append(bar);
-  setTimeout(() => (p.key ? addBtn : key).focus(), 0);
-  return ed;
 }
 
 // Which of the vendor's models the agents get to see: click to toggle, type
@@ -24889,12 +24819,13 @@ window.noteAccounts = noteAccounts;
 })();
 
 // Opened on a magpie://import link: fetch what it describes (once — the
-// id is spent) and ask before adding it.
+// id is spent) and ask before adding it. The dialog itself loads with it,
+// out of the core (importdialog.js).
 if (mode === "window" && params.get("import")) {
   const id = params.get("import");
   params.delete("import");
   history.replaceState(null, "", "?" + params);
-  api("import/" + encodeURIComponent(id)).then((im) => {
+  Promise.all([api("import/" + encodeURIComponent(id)), import("./importdialog.js")]).then(([im]) => {
     importing = im;
     if (providers && view === "providers") renderProviders();
   }).catch(() => {});
