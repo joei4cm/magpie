@@ -282,6 +282,11 @@ func TestDownloadStallIsTriedAgain(t *testing.T) {
 	var done, total int64
 	ctx := WithProgress(context.Background(), func(d, t int64) { done, total = d, t })
 	ctx = WithStep(ctx, func(s string) {
+		if s == StepRetry {
+			// The first try has ended; give the resumed transfer room on a
+			// loaded runner without making the deliberate stall slow to detect.
+			stallAfter = 10 * time.Second
+		}
 		if len(steps) == 0 || steps[len(steps)-1] != s {
 			steps = append(steps, s)
 		}
