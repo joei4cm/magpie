@@ -328,6 +328,9 @@ func providers() error {
 		} else {
 			r.models = fmt.Sprintf("%d models", n)
 		}
+		if p.FreeOnly {
+			r.models += muted.Render(" · free only")
+		}
 		if u := uses[p.ID]; len(u) > 0 {
 			r.uses = green.Render("← " + strings.Join(u, ", "))
 		}
@@ -1175,6 +1178,9 @@ func showProviderAsking(p provider.Provider, ask bool) error {
 		src = fetchedFrom(p) + " · fetched " + ago(t)
 	}
 	kv("models", fmt.Sprintf("%d exposed of %d %s", len(ms), len(p.Available()), muted.Render("from "+src)))
+	if p.FreeOnly {
+		kv("filter", "free only"+muted.Render("  every model it lists free, as they change"))
+	}
 	if ids, why := notExposed(p); len(ids) > 0 {
 		kv("not shown", fmt.Sprintf("%s %s", listSome(ids, 8), muted.Render("· "+why+" · magpie provider models "+p.ID+" +<model> exposes one")))
 	}

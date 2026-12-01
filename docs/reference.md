@@ -366,7 +366,7 @@ magpie presets                          # the vendors magpie knows, grouped: ven
 magpie provider add deepseek sk-…       # a preset needs only the key
 magpie provider add ollama              # local servers need none
 magpie provider add "My Relay" url=https://relay.example.com/v1 key=sk-… models=gpt-5.5,claude-sonnet-5
-magpie providers                        # host, key, exposed models, who uses what
+magpie providers                        # host, key, exposed models, Free only and other filters, who uses what
 magpie provider deepseek                # one provider in detail
 magpie provider models deepseek         # re-fetch the vendor's list (add ids to choose which to expose)
 magpie provider models deepseek +deepseek-v4 -deepseek-chat   # expose one more, take one out; the rest stay
