@@ -591,7 +591,15 @@ func binAt(name string) string {
 	if p, err := proc.LookPath(name); err == nil {
 		return p
 	}
-	return proc.FindTool(name)
+	if p := proc.FindTool(name); p != "" {
+		return p
+	}
+	if name == "opencode" && runeOS == "darwin" {
+		if home, err := os.UserHomeDir(); err == nil {
+			return runeOpenCodeCLI(home, runeArch)
+		}
+	}
+	return ""
 }
 
 // agentDir reports whether p is a folder an agent itself made. Skill
