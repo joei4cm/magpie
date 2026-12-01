@@ -7,6 +7,35 @@ import (
 	"testing"
 )
 
+func TestVSCodeAIFeaturesOffNotDetected(t *testing.T) {
+	for _, k := range []vscodeKind{vscodeStable, vscodeInsiders, vscodiumKind} {
+		for _, tt := range []struct {
+			name, settings string
+			want           bool
+		}{
+			{"off", `{"chat.disableAIFeatures": true}`, false},
+			{"off with comments", "{ // setting\n\"chat.disableAIFeatures\": true\n}", false},
+			{"on", `{"chat.disableAIFeatures": false}`, true},
+			{"string", `{"chat.disableAIFeatures": "true"}`, true},
+			{"other setting", `{"editor.fontSize": 14}`, true},
+			{"missing file", "", true},
+		} {
+			t.Run(k.id+"/"+tt.name, func(t *testing.T) {
+				dir := filepath.Join(t.TempDir(), "User")
+				if err := os.MkdirAll(dir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if tt.settings != "" {
+					writeFile(t, filepath.Join(dir, "settings.json"), tt.settings)
+				}
+				if got := vscodeKindAt(k, dir).Detected(); got != tt.want {
+					t.Errorf("Detected() = %v, want %v", got, tt.want)
+				}
+			})
+		}
+	}
+}
+
 func TestVSCodeDetected(t *testing.T) {
 	for _, tt := range []struct {
 		name, layout, product, config, link string

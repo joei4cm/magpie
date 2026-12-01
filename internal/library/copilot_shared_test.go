@@ -120,6 +120,23 @@ func TestCopilotVSCodeAloneGetsInstructions(t *testing.T) {
 	}
 }
 
+func TestCopilotVSCodeAIFeaturesOffNoRow(t *testing.T) {
+	h := sandbox(t)
+	noCopilotCLI(t, h)
+	vscodeUser(t, h)
+	a, err := agent.Find("vscode")
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, a.Path, `{"chat.disableAIFeatures": true}`)
+	if c := targetByID("copilot"); c != nil {
+		t.Fatalf("VS Code with Chat off made a Copilot target: %+v", c)
+	}
+	// Another reader still makes the shared instructions available.
+	jetBrainsCopilot(t, h)
+	copilotRow(t, h)
+}
+
 func TestCopilotJetBrainsAloneGetsInstructions(t *testing.T) {
 	h := sandbox(t)
 	noCopilotCLI(t, h)

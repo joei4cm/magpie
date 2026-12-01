@@ -406,6 +406,11 @@ func vscodeKindAt(k vscodeKind, dir string) *Agent {
 			if Taken(dir) {
 				return false
 			}
+			// Only the boolean true disables Chat; a string or a missing
+			// setting is not a decision to turn it off.
+			if v, ok := edit.GetJSONRaw(path, `chat\.disableAIFeatures`); ok && v == "true" {
+				return false
+			}
 			if isDir(dir) {
 				return true
 			}
