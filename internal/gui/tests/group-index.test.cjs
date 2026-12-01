@@ -3,7 +3,7 @@ const { test } = require("node:test");
 const { load } = require("./routing-group-source.cjs");
 const model = (id, name = id) => ({ id, name, provider: "p", providerName: "Provider" });
 const data = () => ({ models: [model("p/base"), model("p/literal:high"), model("p/base", "duplicate")],
-  drawers: [model("p/image:high")], deciders: [model("p/judge")], groups: [
+  drawers: [model("p/image:high")], videomakers: [model("p/video")], deciders: [model("p/judge")], groups: [
     { id: "nested", name: "Nested", members: [] }, { id: "hidden", hidden: true, members: [] },
     { id: "off", members: [], memberInfo: [{ id: "gone/model", providerOff: true, name: "Gone", model: "Model" }] },
   ], accounts: { p: [{ id: "p/acct", name: "Account A" }] } });
@@ -28,6 +28,10 @@ test("indexed members preserve literal IDs, effort order, account names and firs
   assert.equal(api.modelOf("p/base"), state.models[0], "a duplicate must keep find's first match");
   assert.equal(api.modelOf("p/judge:high"), state.deciders[0]);
   assert.equal(api.modelOf("p/image:high"), state.drawers[0]);
+  // a video model is in the video makers' list (#8422): a group holding it
+  // makes videos on it, and it takes no reasoning
+  assert.equal(api.modelOf("p/video"), state.videomakers[0]);
+  assert.equal(api.modelOf("p/video:high"), state.videomakers[0]);
   assert.equal(api.memberAccount("p/base:high#acct").name, "Account A");
   assert.equal(api.subOf("group/nested").name, "Nested");
   assert.equal(api.subOf("group/hidden"), undefined);

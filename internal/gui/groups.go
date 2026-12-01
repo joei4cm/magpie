@@ -34,6 +34,10 @@ type groupsJSON struct {
 	// among Models, which a group may hold to draw with at the images API
 	// (jzw690 on X); agents are never offered them for a conversation
 	Drawers []modelRef `json:"drawers"`
+	// Videomakers: the providers' video models (gateway.Videomakers) not
+	// among Models, which a group may hold to make videos with at the
+	// videos API (#8422); agents are never offered them for a conversation
+	Videomakers []modelRef `json:"videomakers"`
 	// Found: magpie finds groups on its own (provider.AutoGroupsOn)
 	Found bool `json:"found"`
 	// OfOne: a model one provider alone serves is a found group too
@@ -403,7 +407,7 @@ func groupAccounts(gs []provider.Group) map[string][]keyModelJSON {
 
 func groupsState() groupsJSON {
 	_, offset := time.Now().Zone()
-	out := groupsJSON{Groups: []groupJSON{}, Models: []modelRef{}, Pools: []poolJSON{}, Deciders: []modelRef{}, Drawers: []modelRef{}, Found: provider.AutoGroupsOn(), OfOne: provider.AutoGroupsOfOneOn(), Templates: provider.Templates(),
+	out := groupsJSON{Groups: []groupJSON{}, Models: []modelRef{}, Pools: []poolJSON{}, Deciders: []modelRef{}, Drawers: []modelRef{}, Videomakers: []modelRef{}, Found: provider.AutoGroupsOn(), OfOne: provider.AutoGroupsOfOneOn(), Templates: provider.Templates(),
 		Clock: clockJSON{Zone: provider.LocalZone(), Offset: offset}}
 	out.JSRoutings = middleware.Routings()
 	out.Links, out.From = groupshare.Shared(), groupshare.Sources()
@@ -468,18 +472,35 @@ func groupsState() groupsJSON {
 			out.Models = append(out.Models, ref)
 		}
 	}
-	// the image models, as Settings › Models › Images lists them: each provider's
-	// Drawers less those unticked in its editor, but one a group names
-	// already, so its card still reads it. draws: every one, an unticked
-	// one included, which draws all the same
-	draws := map[string]provider.Provider{}
+	// the media models a group may hold for the images and videos APIs:
+	// each provider's Drawers and Videomakers, every one including an
+	// unticked one, which still draws or makes when a group names it.
+	// media is for a member's readiness; out.Drawers and out.Videomakers
+	// list the image and video models the editor offers to pick.
+	media := map[string]provider.Provider{}
 	for _, p := range provider.All() {
 		if !p.On() || p.DecideOnly() {
 			continue
 		}
-		for _, m := range gateway.Drawers(p) {
+		var avail []catalog.Model
+		have := false
+		available := func() []catalog.Model {
+			if !have {
+				avail, have = p.Available(), true
+			}
+			return avail
+		}
+		for _, m := range gateway.VideomakersOf(p, available) {
 			ref := p.ID + "/" + m.ID
-			draws[ref] = p
+			media[ref] = p
+			if chat[ref] || p.VideomakerHidden(m.ID) && !named[ref] {
+				continue
+			}
+			out.Videomakers = append(out.Videomakers, modelRef{ID: ref, Name: cmp.Or(m.Name, m.ID), Provider: p.ID, PName: p.Name, Icon: p.Icon, ModelTest: testWhy(p), Released: cmp.Or(m.Released, catalog.ReleasedOf(m.ID))})
+		}
+		for _, m := range gateway.DrawersOf(p, available) {
+			ref := p.ID + "/" + m.ID
+			media[ref] = p
 			if chat[ref] || p.DrawerHidden(m.ID) && !named[ref] {
 				continue
 			}
@@ -579,9 +600,10 @@ func groupsState() groupsJSON {
 					}
 				}
 				gj.Ready = true
-			} else if p, ok := draws[of]; ok && effort == "" {
-				// an image model its provider's picks leave out: the group
-				// draws on it (gateway.drawingMembers)
+			} else if p, ok := media[of]; ok && effort == "" {
+				// an image or video model its provider's picks leave out:
+				// the group draws or makes on it (gateway.drawingMembers,
+				// mediaMembers)
 				_, who := onOf(p)
 				_, model, _ := strings.Cut(of, "/")
 				m.Ready, m.Provider, m.Name, m.Icon, m.Model, m.On = true, p.ID, p.Name, p.Icon, model, max(len(who), 1)
