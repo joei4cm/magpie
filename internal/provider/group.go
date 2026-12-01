@@ -1704,7 +1704,10 @@ func listedSpelling(entries []Entry, pid, m string) string {
 // Resolve, which still takes it.
 func ResolveRoute(id string) (Provider, string, bool) {
 	entries := providerEntries()
-	p, m, ok := resolveIn(entries, ThroughSelf(strings.TrimSuffix(strings.TrimSpace(id), "[1m]")))
+	p, m, ok := resolveWritten(entries, id)
+	if !ok {
+		p, m, ok = resolveIn(entries, ThroughSelf(strings.TrimSuffix(strings.TrimSpace(id), "[1m]")))
+	}
 	// one pass for the one model, not a map of every entry (entriesBy):
 	// a request asks it for each fallback it may go to
 	find := func(pid, model string) int {
@@ -1731,7 +1734,10 @@ func ResolveRoute(id string) (Provider, string, bool) {
 // others (JNDliuliuM on X: Codex CLI still on it after a restart).
 func Unpicked(id string) (pid string, ok bool) {
 	entries := providerEntries()
-	p, m, found := resolveIn(entries, ThroughSelf(strings.TrimSuffix(strings.TrimSpace(id), "[1m]")))
+	p, m, found := resolveWritten(entries, id)
+	if !found {
+		p, m, found = resolveIn(entries, ThroughSelf(strings.TrimSuffix(strings.TrimSpace(id), "[1m]")))
+	}
 	if !found {
 		return "", false
 	}

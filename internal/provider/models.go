@@ -4341,6 +4341,27 @@ func Resolve(id string) (Provider, string, bool) {
 	return resolveIn(providerEntries(), id)
 }
 
+// resolveWritten is the provider and model an id names as it is written:
+// a provider's own model id may keep the window mark ("x[1m]"), and the
+// mark taken off names a model the provider doesn't list, so a group of
+// it read as no member ready while the gateway served it (#8400). Claude
+// Code's mark, which its settings carry and the API doesn't know, is
+// taken off by the caller, and the model the provider lists without it
+// is the one asked for.
+func resolveWritten(entries []Entry, id string) (Provider, string, bool) {
+	id = strings.TrimSpace(id)
+	if !strings.HasSuffix(id, "[1m]") {
+		return Provider{}, "", false
+	}
+	id = ThroughSelf(id)
+	for i := range entries {
+		if e := &entries[i]; e.ID == id {
+			return *e.Provider, e.Model, true
+		}
+	}
+	return Provider{}, "", false
+}
+
 func resolveIn(entries []Entry, id string) (Provider, string, bool) {
 	// by index: an Entry, its Provider in it, is large, and a copy of each
 	// one looked past was most of a group's members resolved (membersIn)
