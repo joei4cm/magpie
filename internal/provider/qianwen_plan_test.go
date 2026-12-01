@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -210,7 +211,9 @@ func TestQianwenSignIn(t *testing.T) {
 	if s.Access != "acc1" || s.User != "u1" || !s.Expires.Equal(time.Date(2099, 1, 2, 3, 4, 5, 0, time.UTC)) {
 		t.Errorf("%+v", s)
 	}
-	if fi, err := os.Stat(qianwenPath()); err != nil || fi.Mode().Perm()&0o077 != 0 {
+	// Windows has no Unix permission bits — os.Chmod 0600 there sets only
+	// read-only — so the check is for the platforms that have them (#8466)
+	if fi, err := os.Stat(qianwenPath()); err != nil || (runtime.GOOS != "windows" && fi.Mode().Perm()&0o077 != 0) {
 		t.Errorf("qianwen-auth.json readable by others: %v %v", fi, err)
 	}
 
