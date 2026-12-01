@@ -85,11 +85,20 @@ async function open(t, engine, lang, width = 1100) {
 }
 
 // the note's line: one line, cut short, the name's line above it
-const noteLine = (page, id) => page.locator(`.rt-group[data-id="${id}"] .rt-gnote`).evaluate((n) => {
-  const cs = getComputedStyle(n), nm = n.parentElement.querySelector(".nm").getBoundingClientRect(), r = n.getBoundingClientRect();
-  return { text: n.textContent, title: n.title, cut: n.scrollWidth > n.clientWidth, ellipsis: cs.textOverflow, oneLine: r.height <= parseFloat(cs.lineHeight || cs.fontSize) * 1.6 + 1,
-    below: r.top >= nm.bottom - 1, inside: r.right <= n.closest(".rt-group").getBoundingClientRect().right + 0.5, color: cs.color };
-});
+const noteLine = async (page, id) => {
+  // A redraw can detach a locator's node before evaluate reads its style.
+  // Find and measure the drawn row in one page-side turn instead.
+  const result = await page.waitForFunction((id) => {
+    const row = [...document.querySelectorAll('.rt-group')].find((e) => e.dataset.id === id);
+    const n = row?.querySelector('.rt-gnote'), name = n?.parentElement.querySelector('.nm');
+    if (!n || !name || !n.isConnected) return false;
+    const cs = getComputedStyle(n), nm = name.getBoundingClientRect(), r = n.getBoundingClientRect();
+    if (!cs.color || !cs.fontSize || !r.width || !r.height) return false;
+    return { text: n.textContent, title: n.title, cut: n.scrollWidth > n.clientWidth, ellipsis: cs.textOverflow, oneLine: r.height <= parseFloat(cs.lineHeight || cs.fontSize) * 1.6 + 1,
+      below: r.top >= nm.bottom - 1, inside: r.right <= row.getBoundingClientRect().right + 0.5, color: cs.color };
+  }, id);
+  try { return await result.jsonValue(); } finally { await result.dispose(); }
+};
 
 const waitPost = async (page, posts, n) => {
   for (let i = 0; i < 150 && posts.length === n; i++) await page.waitForTimeout(20); // the post is the state waited for
