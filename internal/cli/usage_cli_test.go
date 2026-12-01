@@ -204,3 +204,16 @@ func TestUsageSaysCredits(t *testing.T) {
 		}
 	}
 }
+
+// A measured speed under one token a second is said with its decimal, not
+// as 0 — 0 says none was measured (#8449).
+func TestTokSSaysASlowSpeed(t *testing.T) {
+	for v, want := range map[float64]string{
+		0.04: "0.1 tok/s", 0.3: "0.3 tok/s", 0.35: "0.4 tok/s", 0.99: "1 tok/s",
+		1.4: "1 tok/s", 2.4: "2 tok/s", 125.4: "125 tok/s",
+	} {
+		if got := tokS(v); got != want {
+			t.Errorf("tokS(%v) = %q, want %q", v, got, want)
+		}
+	}
+}

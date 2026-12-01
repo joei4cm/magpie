@@ -330,9 +330,23 @@ func speed(t stats.Totals) string {
 	}
 	out := "ttft " + fmtMs(t.MeanTTFT())
 	if v := t.Speed(); v > 0 {
-		out += fmt.Sprintf(" · %.0f tok/s", v)
+		out += " · " + tokS(v)
 	}
 	return out
+}
+
+// tokS is a measured speed as "tok/s" says it: whole above one, one
+// decimal under it — a rate under half a token a second rounded to 0
+// reads as none, which is what 0 would say (#8449); the floor keeps any
+// rate that told one at 0.1. The GUI's tokN says it the same.
+func tokS(v float64) string {
+	if v < 1 {
+		if v = math.Max(0.1, math.Round(v*10)/10); v >= 1 {
+			return "1 tok/s"
+		}
+		return fmt.Sprintf("%.1f tok/s", v)
+	}
+	return fmt.Sprintf("%.0f tok/s", v)
 }
 
 func fmtMs(ms int64) string {

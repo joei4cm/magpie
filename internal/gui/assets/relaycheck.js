@@ -116,7 +116,7 @@ function relayFill(list, r) {
     const speed = [];
     if (p.kind === "count" || !p.match) {
       if (p.ttft_ms) speed.push(t("First token {took}", { took: ledTook(p.ttft_ms) }));
-      if (p.tps) speed.push(t("{n} tok/s", { n: ledNum(Math.round(p.tps)) }));
+      if (p.tps) speed.push(t("{n} tok/s", { n: tokNum(p.tps) }));
       if (p.ms) speed.push(t("{took} in all", { took: ledTook(p.ms) }));
     }
     if (speed.length) lines.push([speed.join(" · "), "faint"]);

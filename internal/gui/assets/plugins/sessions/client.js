@@ -2151,7 +2151,7 @@ magpie.plugin("sessions", (ctx) => {
     }
     return best;
   }
-  const rateText = (v) => String(Math.round(v));
+  const rateText = (v) => tokNum(v);
   // rateParts is "{n} tok/s" in the reader's language, in the parts around n
   const rateParts = () => t("{n} tok/s", { n: "\u0000" }).split("\u0000");
   const NS = "http://www.w3.org/2000/svg";

@@ -673,11 +673,11 @@ function routingPage(part) {
   function rowSpeed(r, how) {
     if (!r.done || noAnswer(how) || r.status >= 400) return null;
     const v = speedOf(r);
-    if (v) return { v, text: t("{n} tok/s", { n: Math.round(v) }) };
+    if (v) return { v, text: t("{n} tok/s", { n: tokNum(v) }) };
     const f = floorOf(r);
     if (!f) return null;
     return {
-      v: f.n * 1000 / f.w, text: "≥" + t("{n} tok/s", { n: Math.round(f.n * 1000 / f.w) }),
+      v: f.n * 1000 / f.w, text: "≥" + t("{n} tok/s", { n: tokNum(f.n * 1000 / f.w) }),
       title: f.answer ? t("At least: {n} answer tokens in {ms} after the first token, the {r} reasoning tokens left out. No first text was recorded, so reasoning after the first token is counted too", { n: ledNum(f.n), ms: took(f.w), r: ledNum(reasoningOf(r)) })
         : t("At least: {n} output tokens in {ms}, from the request to its last token, the wait for the first one counted too", { n: ledNum(f.n), ms: took(f.w) }),
     };
@@ -745,7 +745,7 @@ function routingPage(part) {
     let s = tr.ttft ? " · " + t("first token in {ms}", { ms: took(tr.ttft) }) : "";
     if (tr.ttft && tr.firstText > tr.ttft) s += " · " + t("first text in {ms}", { ms: took(tr.firstText) });
     const v = speedOf(r, tr.ms, tr.ttft, tr.firstText, tr.flow, tr.firstReasoning || 0, tr.reasoningHidden || false);
-    if (v) s += " · " + t("{n} tok/s", { n: Math.round(v) });
+    if (v) s += " · " + t("{n} tok/s", { n: tokNum(v) });
     const { prompt, read } = promptOf(r);
     if (prompt) s += " · " + t("request cache hit rate {p}", { p: hitPct(read / prompt) });
     return s;
@@ -1168,7 +1168,7 @@ function routingPage(part) {
         // pace lately, as the gateway measured them (Weighed.lateTtft)
         if (f.lateTtft) {
           const secs = (f.lateTtft / 1000).toFixed(1);
-          const pace = f.lateTps ? t("first token in {s}s, {n} tokens a second", { s: secs, n: Math.round(f.lateTps) })
+          const pace = f.lateTps ? t("first token in {s}s, {n} tokens a second", { s: secs, n: tokNum(f.lateTps) })
             : t("first token in {s}s", { s: secs });
           return restedTo(t("it answered fastest lately — {pace}.", { pace }))
             || t("Speed first: {who} answered {model} fastest lately — {pace}.", { who: w, model: f.model, pace });
@@ -1748,7 +1748,7 @@ function routingPage(part) {
         [tr.ms ? took(tr.ms) : "", "Duration"],
         [r.tokens ? tokens(r.tokens) : "", "Tokens"],
         [tr.ttft ? took(tr.ttft) : "", "First token"],
-        [v ? t("{n} tok/s", { n: Math.round(v) }) : "", "Speed"],
+        [v ? t("{n} tok/s", { n: tokNum(v) }) : "", "Speed"],
         [prompt ? hitPct(read / prompt) : "", "Cache"],
       ]) {
         const f = el("span", "fig" + (value ? "" : " none"));
@@ -4804,9 +4804,9 @@ function routingPage(part) {
       const coverage = (n) => t("Based on {n} of {total} completed requests", { n, total: total.completed });
       if (g.key && visibleMetrics.includes("cache") && total.prompt) meta.push(metricElement(["cache-hit", "Avg. cache", hitPct(total.read / total.prompt),
         tipLines(hitTip(total.read, total.prompt), t("Total cache reads divided by total prompt tokens; larger prompts carry more weight"), coverage(total.cached))]));
-      if (g.key && visibleMetrics.includes("speed") && total.decodeMs) meta.push(metricElement(["speed", "Avg. speed", t("{n} tok/s", { n: Math.round(total.decodeOut * 1000 / total.decodeMs) }),
+      if (g.key && visibleMetrics.includes("speed") && total.decodeMs) meta.push(metricElement(["speed", "Avg. speed", t("{n} tok/s", { n: tokNum(total.decodeOut * 1000 / total.decodeMs) }),
         tipLines(t("Total output tokens divided by the time from each reply's first token to its end; the wait for the first token, and replies without usable timing, are left out") + ". " + t("Reasoning and tool calls count too, from the first output; a reply whose stream didn't show its reasoning being written is timed from when its request went out"),
-          total.wholeMs ? t("Over each request's whole time, the wait for the first token and the reasoning counted: {n} tok/s", { n: Math.round(total.wholeOut * 1000 / total.wholeMs) }) : "", coverage(total.timed))]));
+          total.wholeMs ? t("Over each request's whole time, the wait for the first token and the reasoning counted: {n} tok/s", { n: tokNum(total.wholeOut * 1000 / total.wholeMs) }) : "", coverage(total.timed))]));
       const metaSig = JSON.stringify([bits, tokenHelp, meta.map((e) => [e.textContent, e.title])]);
       if (x.meta.dataset.sig !== metaSig) { x.meta.replaceChildren(...meta); x.meta.dataset.sig = metaSig; }
       const credits = routeCredits(g.rows);

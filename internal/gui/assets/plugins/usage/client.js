@@ -11,6 +11,17 @@
 // or a rate changed) and tab (the tab shown, for the allowance card a
 // link opens on). The allowance cards themselves, which the tray panel
 // shows too, stay app.js's.
+// Shared usage formatting, also used by the routing and sessions pages.
+// Cache one formatter per language: constructing one per call is expensive.
+let ledFmt, ledFmtLang;
+const ledNum = (n) => { const l = intlLang(); return typeof (n ||= 0) != "number" ? n.toLocaleString(l)
+  : (l == ledFmtLang ? ledFmt : (ledFmtLang = l, ledFmt = new Intl.NumberFormat(l))).format(n); };
+// A positive rate under one keeps one decimal and never reads as zero.
+// No grouping: the existing speed labels say 1667, not 1,667.
+const tokN = (v) => v < 1 ? Math.max(0.1, Math.round(v * 10) / 10) : Math.round(v);
+let tokFmt, tokFmtLang;
+const tokNum = (v) => { const l = intlLang(); return (l == tokFmtLang ? tokFmt : (tokFmtLang = l, tokFmt = new Intl.NumberFormat(l, { useGrouping: false }))).format(tokN(v)); };
+
 magpie.plugin("usage", (ctx) => {
   ctx.slots.add("page", {
     key: "usage",

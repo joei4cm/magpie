@@ -20,6 +20,7 @@ const seat = { id: "zcode", provider: "zcode", name: "ZCode", who: "me@example.c
 // [out, ms, ttft, extra]: newest first
 const timing = [
   [600, 8000, 2000, {}], // measured: 100 tok/s
+  [30, 95000, 5000, {}], // measured: 0.3 tok/s, said as such not as 0 (#8449)
   [1500, 9000, 3000, { reasoning: 1200, reasoningHidden: true }], // a tool call after hidden reasoning: ≥50
   [2400, 20000, 5000, { flow: 200 }], // its content let go in a burst: ≥120 over the whole request
   [300, 5000, 4900, {}], // too little after its first token, too little in all: none
@@ -81,18 +82,21 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
           // what the Requests tab says of each, from the Usage page's own rule
           const usage = await page.evaluate((rs) => rs.map((r) => {
             const v = ledRowSpeed(r), f = ledFloorSpeed(r);
-            return v ? t("{n} tok/s", { n: ledNum(Math.round(v)) }) : f ? "≥" + t("{n} tok/s", { n: ledNum(Math.round(f)) }) : "";
+            return v ? t("{n} tok/s", { n: tokNum(v) }) : f ? "≥" + t("{n} tok/s", { n: tokNum(f) }) : "";
           }), routes.map(ledgerRow));
-          assert.equal(usage.filter(Boolean).length, 3, `the Requests tab gives three of them a speed: ${JSON.stringify(usage)}`);
-          assert.match(usage[1], /^≥50\b/);
-          assert.match(usage[2], /^≥120\b/);
+          assert.equal(usage.filter(Boolean).length, 4, `the Requests tab gives four of them a speed: ${JSON.stringify(usage)}`);
+          assert.match(usage[1], /^0[.,]3\b/); // the locale's decimal point
+          assert.match(usage[2], /^≥50\b/);
+          assert.match(usage[3], /^≥120\b/);
           for (let i = 0; i < routes.length; i++) {
             const speed = rows.nth(i).locator(".rt-metric.speed .v");
             if (!usage[i]) { assert.equal(await speed.count(), 0, `row ${i} says no speed, as the Requests tab`); continue; }
             assert.equal((await speed.textContent()).trim(), usage[i], `row ${i} says the Requests tab's speed`);
           }
+          // a speed under one token a second is never 0 (#8449)
+          assert.doesNotMatch(await rows.nth(1).locator(".rt-metric.speed .v").textContent(), /(^|\D)0(\.0+)?\s*$/);
           // a floor says what it was told from
-          const tip = await rows.nth(2).locator(".rt-metric.speed").getAttribute("title");
+          const tip = await rows.nth(3).locator(".rt-metric.speed").getAttribute("title");
           const want = await page.evaluate(() => t("At least: {n} output tokens in {ms}, from the request to its last token, the wait for the first one counted too", { n: ledNum(2400), ms: ledTook(20000) }));
           assert.equal(tip, want);
           assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false, "nothing runs off the page");
