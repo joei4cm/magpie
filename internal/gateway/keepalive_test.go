@@ -23,11 +23,11 @@ func keepFast(t *testing.T, gap, every, longest time.Duration) {
 }
 
 // TestTranslatedStreamKeepsClientAlive: a provider that says "progress",
-// then only ": keepalive" every 20ms for 1.5s, then finishes, translated
-// for a client whose idle timeout is 500ms (#436, congee949's repro).
+// then only ": keepalive" every 20ms for 3s, then finishes, translated
+// for a client whose idle timeout is 1s (#436, congee949's repro).
 // Without magpie's keepalives the client hears nothing for three of its
-// timeouts; 500ms, not 150ms, is room for a loaded machine's scheduler
-// (#2169, #2711, #2737). The client must hear something it counts all along: Codex's
+// timeouts; 1s, not 500ms, is room for a loaded machine's scheduler
+// (#2169, #2711, #2737, #8499). The client must hear something it counts all along: Codex's
 // timeout counts events, never a comment, so a Responses or Anthropic
 // client is kept alive with events, a Chat one with comments.
 //
@@ -37,7 +37,7 @@ func keepFast(t *testing.T, gap, every, longest time.Duration) {
 // all) spent them early and let its watchdog fire later (youyo.p).
 func TestTranslatedStreamKeepsClientAlive(t *testing.T) {
 	keepFast(t, 10*time.Millisecond, keepaliveEvery, keepaliveLongest)
-	const quietFor, idleFor = 1500 * time.Millisecond, 500 * time.Millisecond
+	const quietFor, idleFor = 3 * time.Second, time.Second
 	pe := pingEvery
 	pingEvery = 100 * time.Millisecond
 	t.Cleanup(func() { pingEvery = pe })
