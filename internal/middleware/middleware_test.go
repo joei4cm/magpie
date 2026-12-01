@@ -183,6 +183,7 @@ export function onProvider(body, ctx) {
   if (p.id === "throw") throw new Error("bad");
   if (p.id === "null") return null;
   if (p.id === "reject") ctx.reject(429, "no");
+  if (p.id === "meta") { body.preset = p.preset; body.catalog = p.catalog; return body; }
   body.to = p.id + "/" + p.model;
   return body;
 }`)
@@ -202,6 +203,7 @@ export function onProvider(body, ctx) {
 		want string
 	}{
 		{gwmw.To{ID: "ag", Account: "antigravity", Model: "gemini-3-flash"}, `{"system":"Claude Agent S\u200bDK","to":"ag/gemini-3-flash"}`},
+		{gwmw.To{ID: "meta", Model: "m", Preset: "mistral", Catalog: "mistral"}, `{"system":"Claude Agent SDK","preset":"mistral","catalog":"mistral"}`},
 		// the next try starts from the agent's body, not the last try's
 		{gwmw.To{ID: "k", Model: "m1"}, `{"system":"Claude Agent SDK","to":"k/m1"}`},
 		{gwmw.To{ID: "throw"}, in},

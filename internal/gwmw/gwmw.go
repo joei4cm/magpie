@@ -81,6 +81,11 @@ type To struct {
 	Name    string `json:"name"`
 	Account string `json:"account,omitempty"` // the subscription's kind (claude, antigravity, …); empty for a key
 	Model   string `json:"model"`             // the model asked of it, by its id there
+	// Preset is the preset the provider was created from, if any; Catalog
+	// is its models.dev catalog id(s), if known. They stay stable when the
+	// provider is copied or renamed.
+	Preset  string `json:"preset,omitempty"`
+	Catalog string `json:"catalog,omitempty"`
 }
 
 // Tried is a Run that also changes the body each provider the request is

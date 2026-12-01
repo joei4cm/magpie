@@ -15,6 +15,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/yetone/magpie/internal/gwmw"
 	"github.com/yetone/magpie/internal/middleware"
 	"github.com/yetone/magpie/internal/plugin"
 	"github.com/yetone/magpie/internal/provider"
@@ -97,6 +98,40 @@ export function onEvent(ev, ctx) {
 	st := middleware.States()[mw]
 	if st.Failures != 0 || st.Calls < 4 {
 		t.Fatalf("state %+v", st)
+	}
+}
+
+type triedRecord struct{ got *[]gwmw.To }
+
+func (r triedRecord) Tried(body []byte, to gwmw.To) []byte {
+	*r.got = append(*r.got, to)
+	return body
+}
+
+// triedOn tells middleware the provider's stable preset and catalog beside
+// its alias: a copied or renamed provider keeps them, a custom one has none.
+func TestTriedOnTellsPresetAndCatalog(t *testing.T) {
+	var got []gwmw.To
+	ctx := context.WithValue(context.Background(), triedKey{}, mwRuns{tried: []gwmw.Tried{triedRecord{got: &got}}})
+	body := []byte(`{"model":"m"}`)
+	for _, p := range []provider.Provider{
+		{ID: "mistral-a", Name: "Mistral A", Preset: "mistral", Catalog: "mistral"},
+		{ID: "renamed-mistral", Name: "Renamed", Preset: "mistral", Catalog: "mistral"},
+		{ID: "not-mistral", Name: "Not Mistral", Preset: "openrouter", Catalog: "openrouter, other"},
+		{ID: "custom", Name: "Custom"},
+	} {
+		if out := triedOn(ctx, p, "model", body); string(out) != string(body) {
+			t.Fatalf("%s changed the body", p.ID)
+		}
+	}
+	want := []gwmw.To{
+		{ID: "mistral-a", Name: "Mistral A", Model: "model", Preset: "mistral", Catalog: "mistral"},
+		{ID: "renamed-mistral", Name: "Renamed", Model: "model", Preset: "mistral", Catalog: "mistral"},
+		{ID: "not-mistral", Name: "Not Mistral", Model: "model", Preset: "openrouter", Catalog: "openrouter, other"},
+		{ID: "custom", Name: "Custom", Model: "model"},
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("triedOn told %v, want %v", got, want)
 	}
 }
 
