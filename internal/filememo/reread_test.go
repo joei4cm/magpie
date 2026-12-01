@@ -13,8 +13,10 @@ import (
 // A file written just now is read again on each read and compared with
 // the bytes parsed, into a buffer kept for it: a new one each time was
 // most of what magpie allocated as it started, the 1.5 MB config.toml
-// Codex's sync had just written read 150 times over (226 MB). A write of
-// the same size and time is still seen.
+// Codex's sync had just written read 150 times over (226 MB). Each phase's
+// writes are stamped when they are made, so the "just now" premise holds
+// however long the earlier phases take (#8485): filememo trusts a file
+// whose time is over settled (2s) by its time and size alone.
 func TestRecentFileReadAgainIntoOneBuffer(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "config.toml")
 	big := bytes.Repeat([]byte("model = \"gpt-5.5\"\n"), 1<<16)
@@ -61,11 +63,12 @@ func TestRecentFileReadAgainIntoOneBuffer(t *testing.T) {
 	}
 	wg.Wait()
 
-	// another write of the same size, stamped the same time
+	// another write of the same size, stamped when it is made
 	other := bytes.ToUpper(big)
 	if err := os.WriteFile(p, other, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	now = time.Now()
 	if err := os.Chtimes(p, now, now); err != nil {
 		t.Fatal(err)
 	}
@@ -80,6 +83,7 @@ func TestRecentFileReadAgainIntoOneBuffer(t *testing.T) {
 	if err := os.WriteFile(p, big, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	now = time.Now()
 	if err := os.Chtimes(p, now, now); err != nil {
 		t.Fatal(err)
 	}
