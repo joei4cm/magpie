@@ -126,6 +126,11 @@ type Field struct {
 	// leave it as it is, and a profile neither keeps nor writes it. A
 	// value the user then sets in the agent itself stays theirs.
 	Own bool
+	// OwnPick fields take a model of the user's own as theirs: magpie
+	// doesn't remember such a pick as its own setting, and Disconnect
+	// leaves it where the user put it (Pi's subagents: a model picked
+	// for their own, after magpie's, is theirs from then on).
+	OwnPick bool
 	// Setting is what a plugin's agent says of an Own field of its own
 	// (agentplug.Setting): its row's words, kind and default, which the
 	// GUI draws in the agent's Settings box; nil for any other field

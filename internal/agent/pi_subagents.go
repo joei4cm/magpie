@@ -99,7 +99,7 @@ func piSubagentField(at place, id, dir, path string, writeMagpie func() error, m
 	made := at.key(id + ".subagent.made")
 	get := func() string { v, _ := edit.GetJSON(path, piSubagentKey); return v }
 	return Field{
-		Key: "subagent", Label: "subagents", Quiet: true, Follows: "model",
+		Key: "subagent", Label: "subagents", Quiet: true, Follows: "model", OwnPick: true,
 		Get: get,
 		Set: func(v string) error {
 			cur := get()
@@ -132,8 +132,11 @@ func piSubagentField(at place, id, dir, path string, writeMagpie func() error, m
 					return err
 				}
 			} else {
-				// a model of the user's own is theirs from now on
-				forget(was, made)
+				// a model of the user's own is theirs from now on: the
+				// value they had there is theirs to replace, but the
+				// subagents object is still magpie's to take out
+				// when nothing is left in it
+				forget(was)
 			}
 			if err := edit.SetJSON(path, edit.KV{Path: piSubagentKey, Value: v}); err != nil {
 				return err

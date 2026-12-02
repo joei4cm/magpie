@@ -281,6 +281,76 @@ func TestPiDisconnectTakesTheKeptCatalog(t *testing.T) {
 	}
 }
 
+// A model of the user's own picked for the subagents after one of
+// magpie's is theirs: Disconnect leaves it where they put it, and the
+// subagents object magpie made doesn't stay behind empty (#8551). The
+// object the user had before is theirs too, and keeps its other keys.
+func TestPiSubagentDisconnectKeepsTheUsersOwn(t *testing.T) {
+	for name, before := range map[string]string{
+		"no object":     `{"packages":["npm:pi-subagents"]}`,
+		"their object":  `{"packages":["npm:pi-subagents"],"subagents":{"defaultModel":"anthropic/claude-haiku-4-5","agentOverrides":{"oracle":{"model":"openai/gpt-5"}}}}`,
+		"their model":   `{"packages":["npm:pi-subagents"],"subagents":{"defaultModel":"anthropic/claude-haiku-4-5"}}`,
+		"their effort":  `{"packages":["npm:pi-subagents"],"subagents":{"defaultThinking":"high"}}`,
+		"their nothing": `{"packages":["npm:pi-subagents"],"subagents":{}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			home, dir := piSubagentsHome(t, before)
+			settings := filepath.Join(dir, "settings.json")
+			a := pi(home)
+			// one of magpie's, as on the Agents page
+			if err := a.Pick("subagent", "magpie/p/small"); err != nil {
+				t.Fatal(err)
+			}
+			if v, _ := edit.GetJSON(settings, "subagents.defaultModel"); v != "magpie/p/small" {
+				t.Fatalf("subagents.defaultModel: %q", v)
+			}
+			// then one of the user's own
+			if err := a.Pick("subagent", "anthropic/claude-sonnet-4-5"); err != nil {
+				t.Fatal(err)
+			}
+			if err := a.Disconnect(); err != nil {
+				t.Fatal(err)
+			}
+			if v, _ := edit.GetJSON(settings, "subagents.defaultModel"); v != "anthropic/claude-sonnet-4-5" {
+				t.Fatalf("Disconnect took the user's own: %s", readFile(settings))
+			}
+			raw, ok := edit.GetJSONRaw(settings, "subagents")
+			if !ok || strings.TrimSpace(raw) == "{}" {
+				t.Fatalf("an empty subagents object left: %s", readFile(settings))
+			}
+			// what the user had before magpie is theirs, untouched
+			if v, _ := edit.GetJSON(settings, "subagents.agentOverrides.oracle.model"); v != "openai/gpt-5" && strings.Contains(before, "agentOverrides") {
+				t.Fatalf("agentOverrides touched: %s", readFile(settings))
+			}
+			if v, _ := edit.GetJSON(settings, "subagents.defaultThinking"); v != "high" && strings.Contains(before, "defaultThinking") {
+				t.Fatalf("defaultThinking touched: %s", readFile(settings))
+			}
+		})
+	}
+}
+
+// The subagents object magpie made goes when the model is reset, even
+// after a model of the user's own was picked for it: the object is
+// magpie's, and an empty one left behind is not what the user had
+// (#8551).
+func TestPiSubagentResetAfterTheUsersOwnLeavesNoObject(t *testing.T) {
+	home, dir := piSubagentsHome(t, `{"packages":["npm:pi-subagents"]}`)
+	settings := filepath.Join(dir, "settings.json")
+	a := pi(home)
+	if err := a.Pick("subagent", "magpie/p/small"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Pick("subagent", "anthropic/claude-sonnet-4-5"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Field("subagent").Set(""); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := edit.GetJSONRaw(settings, "subagents"); ok {
+		t.Fatalf("magpie's subagents object left: %s", readFile(settings))
+	}
+}
+
 // Reset with nothing of the user's to put back, the key goes, and the
 // subagents object with it when magpie made it; one the user had stays.
 // The provider remains available to explicit --model launches.

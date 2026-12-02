@@ -145,7 +145,14 @@ func (a *Agent) Apply(key, v string) error {
 	}
 	// the user's own setting isn't magpie's to put back or take out
 	if !f.Own {
-		record(a.ID, f.Key, f.Get())
+		// a model of the user's own picked on a field that takes one is
+		// theirs, not magpie's: magpie doesn't remember it as its own
+		// setting, so a Disconnect leaves it where the user put it
+		if ownPick(a, *f, f.Get(), now) {
+			record(a.ID, f.Key, "")
+		} else {
+			record(a.ID, f.Key, f.Get())
+		}
 	}
 	// magpie picked in by the user's own hand (magpie model, a pick in
 	// the CLI) connects it again
@@ -354,6 +361,14 @@ func bypassed(used, applied, seen time.Time) bool {
 // user's own.
 func magpieValue(a *Agent, f Field, v string, vals map[string]string) bool {
 	return magpieValueIn(a, f, v, vals, nil)
+}
+
+// ownPick: the value is a model of the user's own, picked on a field that
+// takes one: it is theirs, not magpie's, so magpie doesn't remember it as
+// its own setting and doesn't take it out (#8551). A routing group is
+// magpie's, even a group the catalog no longer lists.
+func ownPick(a *Agent, f Field, v string, vals map[string]string) bool {
+	return f.OwnPick && v != "" && !magpieValue(a, f, v, vals) && groupNamed(v) == ""
 }
 
 // fieldOptions keeps each field's options, by its key, for one look at an
@@ -990,6 +1005,11 @@ func (a *Agent) Disconnect() (err error) {
 		}
 		vals := a.Values()
 		v := vals[f.Key]
+		// a model of the user's own picked on a field that takes one is
+		// theirs: Disconnect leaves it where the user put it (#8551)
+		if ownPick(a, f, v, vals) {
+			continue
+		}
 		// set by magpie: as it set it, or its group by the model's name
 		set := v != "" && (rec.Fields[f.Key] == v || sameGroup(rec.Fields[f.Key], v)) && before[f.Key] == v
 		if v == "" || !set && v != magpieID && !magpieValue(a, f, v, vals) {
