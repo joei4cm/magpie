@@ -23,6 +23,9 @@ async function open(browser, lang, width) {
   const fonts = [UI, CODE].map(name => ({ name, styles: [200, 400, 700].map(w => face(name, w)) }));
   const page = await context.newPage();
   page.setDefaultTimeout(10000);
+  // loading app.js, i18n.js and the plugins takes longer than 10s on a
+  // busy machine, so the page's own room is a minute
+  page.setDefaultNavigationTimeout(60000);
   const errors = [];
   page.on("pageerror", e => errors.push(e.message));
   await page.route("**/*", async route => {

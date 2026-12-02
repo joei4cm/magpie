@@ -81,6 +81,9 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       for (const v of VIEWS) {
         const page = await context.newPage();
         page.setDefaultTimeout(10000);
+        // the load of app.js, i18n.js and the plugins takes longer than
+        // 10s on a busy machine, so the page's own room is a minute
+        page.setDefaultNavigationTimeout(60000);
         page.on("pageerror", (e) => { if (!/^ResizeObserver loop/.test(e.message)) errors.push(`${v}: ${e.message}`); });
         await page.route("**/*", serve(lang, web));
         await page.goto(`http://magpie.test/?view=${v}`);
