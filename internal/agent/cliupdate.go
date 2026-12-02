@@ -27,7 +27,6 @@ import (
 	"time"
 	"unicode/utf16"
 
-	"github.com/yetone/magpie/internal/appdir"
 	"github.com/yetone/magpie/internal/claudecode"
 	"github.com/yetone/magpie/internal/desktopdir"
 	"github.com/yetone/magpie/internal/edit"
@@ -52,8 +51,10 @@ type CLI struct {
 	Via string `json:"via,omitempty"`
 	// Command is the update as a person would type it
 	Command string `json:"command,omitempty"`
-	// Update: Latest is after Version, and magpie knows how to get it
+	// Update: Latest is after Version and magpie can offer to install it.
 	Update bool `json:"update,omitempty"`
+	// Auto: this install's own updater handles the update on launch.
+	Auto bool `json:"auto,omitempty"`
 	// App is the version of the agent's desktop app installed beside it
 	// (the Codex app, AppVersion); shown even with no CLI on PATH
 	App string `json:"app,omitempty"`
@@ -97,6 +98,8 @@ type cliSpec struct {
 	// latest is the newest version its own updater would install, for one
 	// not published on npm
 	latest func() string
+	// auto says whether the agent applies the available update on its own.
+	auto func(via, version, latest string, config cliUpdateConfig) bool
 	// target: its own updater takes the version to install (opencode
 	// upgrade 1.19.3), so magpie gives it the one it already knows, as the
 	// row promised, when that updater is what runs (via "self"): npm's,
@@ -174,7 +177,7 @@ var cliSpecs = map[string]cliSpec{
 	// opencode formula (2.2.0) or anomalyco/tap's opencode-v2. An install
 	// of either package is updated on its own: npm, bun and pnpm keep it
 	// to its package, and line keeps opencode upgrade to its version's.
-	"opencode": {npm: []string{"@opencode/cli", "opencode-ai"}, brew: []string{"opencode", "opencode-v2"}, target: true, scripts: true,
+	"opencode": {npm: []string{"@opencode/cli", "opencode-ai"}, brew: []string{"opencode", "opencode-v2"}, target: true, scripts: true, auto: openCodeAutoUpdate,
 		line: func(v string) string {
 			major, _, _ := strings.Cut(strings.TrimPrefix(v, "v"), ".")
 			switch n, err := strconv.Atoi(major); {
@@ -198,7 +201,7 @@ var cliSpecs = map[string]cliSpec{
 	// Homebrew's regular-expression tool, hence at; its own cask, grok-build,
 	// links $HOMEBREW_PREFIX/bin/grok to Caskroom/grok-build/<v>/grok-<v>-<platform>
 	// (Will on Discord), which brew upgrade replaces (see cliBin).
-	"grok": {at: ".grok/bin/grok", latest: grokLatest, brew: []string{"grok-build"},
+	"grok": {at: ".grok/bin/grok", latest: grokLatest, brew: []string{"grok-build"}, auto: grokAutoUpdate,
 		self: func(bin, real string) []string {
 			if l := strings.ToLower(real); strings.Contains(l, "/.grok/bin/") || strings.Contains(l, "/.grok/downloads/") {
 				return []string{bin, "update"}
@@ -283,7 +286,8 @@ type updater struct {
 	reshim []string
 	// wsl is the distro the CLI is in and the update runs in, "" for this
 	// machine's (cliupdate_wsl.go)
-	wsl string
+	wsl      string
+	wslLogin bool // use the same login environment as the CLI's probe
 }
 
 // shown is the update as a person would type it.
@@ -735,15 +739,14 @@ var grokReleases = []string{"https://x.ai/cli/", "https://storage.googleapis.com
 // grokLatest is the newest Grok Build of the channel it follows: the
 // installer's GROK_CHANNEL or grok update --alpha, kept under [cli] in its
 // config.toml (stable when none).
-func grokLatest() string {
-	dir := appdir.Getenv("GROK_HOME")
-	if dir == "" {
-		home, _ := os.UserHomeDir()
-		dir = filepath.Join(home, ".grok")
-	}
+func grokLatest() string { return grokLatestAt(hostCLIUpdateConfig()) }
+
+func grokLatestAt(config cliUpdateConfig) string {
 	channel := "stable"
-	if cli, _ := edit.GetTOMLTable(filepath.Join(dir, "config.toml"), "cli"); cli["channel"] == "alpha" || cli["channel"] == "enterprise" {
-		channel = cli["channel"]
+	if file, err := config.open(config.join(config.grokHome(), "config.toml")); err == nil {
+		if cli, _ := edit.GetTOMLTable(file, "cli"); cli["channel"] == "alpha" || cli["channel"] == "enterprise" {
+			channel = cli["channel"]
+		}
 	}
 	return latests.get("grok:"+channel, "", 6*time.Hour, 15*time.Minute, func() (v string, err error) {
 		for _, base := range grokReleases {
@@ -940,13 +943,24 @@ func (a *Agent) CLI() (c CLI, ok bool) {
 	c.Version = installedVersion(real)
 	c.Path = bin
 	c.OffPath = a.Bin != "" && offPath(bin, loginPath())
+	c.readUpdate(spec, u, hostCLIUpdateConfig())
+	return c, true
+}
+
+func (c *CLI) readUpdate(spec cliSpec, u *updater, config cliUpdateConfig) {
 	if u == nil {
-		return c, true
+		return
 	}
 	c.Via, c.Command, c.Admin = u.via, u.shown(), u.admin
 	c.Latest = latestVersion(u)
-	c.Update = c.Version != "" && c.Latest != "" && Newer(c.Latest, c.Version)
-	return c, true
+	if spec.auto != nil && c.Version != "" {
+		c.Auto = spec.auto(u.via, c.Version, c.Latest, config)
+	}
+	c.Update = !c.Auto && c.hasNewerVersion()
+}
+
+func (c CLI) hasNewerVersion() bool {
+	return c.Version != "" && c.Latest != "" && Newer(c.Latest, c.Version)
 }
 
 // claudeInDesktop says whether Claude Desktop is here, with the newest
@@ -1210,7 +1224,7 @@ func (a *Agent) UpdateCLI() (CLI, error) {
 		// (CLJY on Discord)
 		return c, fmt.Errorf("%s was updated, but %s is gone (a copy of it still running keeps %s from finishing): quit it, and %s", a.Name, bin, u.via, mendHint(u, c.Version))
 	}
-	if c.Update && c.Version == before {
+	if c.hasNewerVersion() && c.Version == before {
 		return c, fmt.Errorf("%s is still %s after %s; %s is out", a.Name, c.Version, u.shown(), c.Latest)
 	}
 	// the package says its new version, but that isn't the CLI running: npm

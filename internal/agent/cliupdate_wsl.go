@@ -20,7 +20,8 @@ var wslProbes memo
 
 // wslCLIScript says, for the first of the paths $@ that is a program: where
 // it is, where its links lead, what it said to --version and its exit code.
-const wslCLIScript = `for c in "$@"; do case "$c" in /*) ;; *) c=$(command -v "$c" 2>/dev/null);; esac
+const wslCLIScript = `kind="$1"; shift
+for c in "$@"; do case "$c" in /*) ;; *) c=$(command -v "$c" 2>/dev/null);; esac
   if [ -n "$c" ] && [ -x "$c" ] && [ ! -d "$c" ]; then b="$c"; break; fi; done
 [ -n "$b" ] || exit 0
 echo "bin:$b"
@@ -31,15 +32,24 @@ echo "real:$r"
 PATH="$(dirname "$b"):${r%%/lib/node_modules/*}/bin:$HOME/.local/bin:$HOME/.bun/bin:$PATH"
 o=$("$b" --version 2>&1 </dev/null); c=$?
 echo "code:$c"
-echo "ver:$(printf %s "$o" | head -n 3 | tr '\n' ' ')"`
+echo "ver:$(printf %s "$o" | head -n 3 | tr '\n' ' ')"
+case "$kind" in
+  grok) printf 'env:%s\n' "GROK_HOME=$GROK_HOME" "GROK_DISABLE_AUTOUPDATER=$GROK_DISABLE_AUTOUPDATER" ;;
+  opencode) printf 'env:%s\n' "XDG_CONFIG_HOME=$XDG_CONFIG_HOME" "OPENCODE_CONFIG_DIR=$OPENCODE_CONFIG_DIR" "OPENCODE_DISABLE_AUTOUPDATE=$OPENCODE_DISABLE_AUTOUPDATE" "OPENCODE_ALWAYS_NOTIFY_UPDATE=$OPENCODE_ALWAYS_NOTIFY_UPDATE" ;;
+esac`
 
 // wslCLI is what a distro said of a CLI.
 type wslCLI struct {
 	bin, real, out string
 	code           int
+	env            map[string]string
 }
 
 func (w wslCLI) version() string { return parseVersion(w.out) }
+
+func (w wslCLI) updateConfig(d distro) cliUpdateConfig {
+	return cliUpdateConfig{home: d.Home, wsl: d, env: func(name string) string { return w.env[name] }}
+}
 
 // wslCLIOf is the agent's distro, when it is running, and the kind of
 // program it is (codex for codex@wsl:Ubuntu, omp for omp#work@wsl:Ubuntu).
@@ -83,7 +93,12 @@ func askWSLCLI(d distro, kind string, spec cliSpec) (wslCLI, bool) {
 		return wslCLI{}, false
 	}
 	raw := wslProbes.get(d.Name+"\x00"+kind, "", 10*time.Minute, time.Minute, func() (string, error) {
-		args := append([]string{"-d", d.Name, "-e", "sh", "-c", wslCLIScript, "sh"}, paths...)
+		sh := "-c"
+		if spec.auto != nil {
+			// Like the distro's discovery probe, read its login profile.
+			sh = "-lc"
+		}
+		args := append([]string{"-d", d.Name, "-e", "sh", sh, wslCLIScript, "sh", kind}, paths...)
 		out, err := wslRun(30*time.Second, args...)
 		if err != nil || !strings.Contains(string(out), "bin:") {
 			return "", errors.New("not found")
@@ -102,6 +117,13 @@ func askWSLCLI(d distro, kind string, spec cliSpec) (wslCLI, bool) {
 			fmt.Sscan(v, &w.code)
 		case "ver":
 			w.out = v
+		case "env":
+			if name, value, ok := strings.Cut(v, "="); ok {
+				if w.env == nil {
+					w.env = make(map[string]string)
+				}
+				w.env[name] = value
+			}
 		}
 	}
 	return w, w.bin != ""
@@ -208,14 +230,35 @@ func wslBrewLatest(u *updater) (string, error) {
 // wslRunUpdate runs an update in the distro, as its user, with u's folder
 // first on PATH, and says what it printed.
 var wslRunUpdate = func(timeout time.Duration, u *updater) ([]byte, error) {
-	args := []string{"-d", u.wsl, "-e", "sh", "-c", `d="$1"; shift; PATH="$d:$HOME/.local/bin:$HOME/.bun/bin:$PATH"; export PATH; exec env NONINTERACTIVE=1 HOMEBREW_NO_ENV_HINTS=1 NO_COLOR=1 CLINE_NO_AUTO_UPDATE=1 "$@" 2>&1`, "sh", u.path}
+	sh := "-c"
+	if u.wslLogin {
+		sh = "-lc"
+	}
+	args := []string{"-d", u.wsl, "-e", "sh", sh, `d="$1"; shift; PATH="$d:$HOME/.local/bin:$HOME/.bun/bin:$PATH"; export PATH; exec env NONINTERACTIVE=1 HOMEBREW_NO_ENV_HINTS=1 NO_COLOR=1 CLINE_NO_AUTO_UPDATE=1 "$@" 2>&1`, "sh", u.path}
 	if u.path == "" {
 		args[len(args)-1] = "/usr/bin" // wsl.exe drops an empty argument
 	}
 	return wslRun(timeout, append(args, u.cmd...)...)
 }
 
-// wslCLI is the CLI of an agent in a running distro: what CliInfo says of
+// wslInstalled resolves the updater inside the distro, with the same
+// version line and config as the CLI there.
+func wslInstalled(d distro, kind string, spec cliSpec, w wslCLI) *updater {
+	u := wslHowInstalled(d, spec, w.bin, w.real)
+	if u == nil {
+		return nil
+	}
+	u.wslLogin = spec.auto != nil
+	if u.via == "self" && spec.line != nil {
+		u.pkg = spec.line(w.version())
+	}
+	if kind == "grok" {
+		u.latest = func() string { return grokLatestAt(w.updateConfig(d)) }
+	}
+	return u
+}
+
+// wslCLIInfo is the CLI of an agent in a running distro: what CLI says of
 // a host one.
 func (a *Agent) wslCLIInfo() (c CLI, ok bool) {
 	d, kind, ok := a.wslCLIOf()
@@ -228,13 +271,8 @@ func (a *Agent) wslCLIInfo() (c CLI, ok bool) {
 		return c, false
 	}
 	c.Version, c.Path = w.version(), w.bin
-	u := wslHowInstalled(d, spec, w.bin, w.real)
-	if u == nil {
-		return c, true
-	}
-	c.Via, c.Command = u.via, u.shown()
-	c.Latest = latestVersion(u)
-	c.Update = c.Version != "" && c.Latest != "" && Newer(c.Latest, c.Version)
+	u := wslInstalled(d, kind, spec, w)
+	c.readUpdate(spec, u, w.updateConfig(d))
 	return c, true
 }
 
@@ -249,7 +287,7 @@ func (a *Agent) updateWSL() (CLI, error) {
 	if !ok {
 		return CLI{}, fmt.Errorf("magpie can't find %s's CLI in %s", a.Name, a.WSL)
 	}
-	u := wslHowInstalled(d, spec, w.bin, w.real)
+	u := wslInstalled(d, kind, spec, w)
 	if u == nil {
 		return CLI{}, fmt.Errorf("magpie can't tell how %s was installed at %s in %s — update it the way you installed it", a.Name, w.bin, a.WSL)
 	}
@@ -276,7 +314,7 @@ func (a *Agent) updateWSL() (CLI, error) {
 		}
 		return c, fmt.Errorf("%s: %s", u.shown(), msg)
 	}
-	if c.Update && c.Version == before {
+	if c.hasNewerVersion() && c.Version == before {
 		return c, fmt.Errorf("%s is still %s after %s; %s is out", a.Name, c.Version, u.shown(), c.Latest)
 	}
 	// the package says its new version, but that isn't the CLI running
