@@ -11191,7 +11191,7 @@ function routingPage(part) {
             drawClassifier();
             cls.querySelectorAll(".rt-cls")[k]?.focus({ preventScroll: true });
           } }, b, ev);
-        if (list.length < 2) return b;
+        if (!id) return b;
         b.onkeydown = (e) => {
           if (!e.altKey || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return;
           e.preventDefault();
@@ -11209,7 +11209,15 @@ function routingPage(part) {
         rm.title = t("Remove {name} from the classifiers", { name: clsName(id) });
         rm.setAttribute("aria-label", rm.title);
         rm.append(svg(CROSS, 8, 2));
-        rm.onclick = (e) => { e.stopPropagation(); setCls(d, clsOf(d).filter((_, j) => j !== k)); drawClassifier(); cls.querySelector(".rt-cls")?.focus({ preventScroll: true }); };
+        rm.onclick = (e) => {
+          e.stopPropagation();
+          setCls(d, clsOf(d).filter((_, j) => j !== k));
+          // the last classifier gone: effort picked per turn has nothing
+          // to pick with, so it goes back to the agent's
+          if (!d.classifier && d.effort === "auto") { d.effort = ""; drawEffortPick(); }
+          drawClassifier();
+          cls.querySelector(".rt-cls")?.focus({ preventScroll: true });
+        };
         w.append(b, rm);
         return w;
       };
@@ -11272,12 +11280,18 @@ function routingPage(part) {
         ? "As a turn begins, the classifier rates how hard it is and the turn's requests ask their model for low, medium, high or xhigh reasoning — the level each model has nearest. Only where the agent asked for reasoning: a request without any (a session title) stays without."
         : "Each request reasons as much as the agent asked."));
     };
-    ew.append(segs([["", t("Agent's")], ["auto", t("Picked per turn")]], d.effort, (v) => {
-      d.effort = v;
-      if (v === "auto" && !d.classifier && deciders.length) d.classifier = deciders[0].id;
-      drawEffort(); drawClassifier();
-    }), eHint);
-    drawEffort();
+    // the pick is drawn again when the classifier's × takes the effort's
+    // own away: the segment the reader clicked is already right, this is
+    // for the value changed under it
+    const drawEffortPick = () => {
+      drawEffort();
+      ew.replaceChildren(segs([["", t("Agent's")], ["auto", t("Picked per turn")]], d.effort, (v) => {
+        d.effort = v;
+        if (v === "auto" && !d.classifier && deciders.length) d.classifier = deciders[0].id;
+        drawEffort(); drawClassifier();
+      }), eHint);
+    };
+    drawEffortPick();
     advIn.append(el("label", "", t("Effort")), ew, cpLabel, cpW);
     ed.append(clabel, cw);
     drawRules();

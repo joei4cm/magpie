@@ -3,8 +3,9 @@
 // it had, MiMo on OpenCode Go, answered 502 ECONNRESET, and every turn
 // lost its intent). The editor draws one chip per classifier in order, a
 // + adds one asked if the one before fails (from the app's menu, never a
-// native select), a chip's × takes it out while another is left, a chip
-// picking one already listed trades their places, and Alt+←/→ moves one.
+// native select), a chip's × takes it out — the last one too, which sends
+// an effort picked per turn back to the agent's — a chip picking one
+// already listed trades their places, and Alt+←/→ moves one.
 // Saved as classifier (the first) and classifierMore (the rest). The
 // trace says which classifier couldn't answer and which then did.
 // Chromium and WebKit, every language, at a wide and a phone's width.
@@ -27,7 +28,9 @@ const groups = () => ({
   models, deciders: [],
   groups: [{ id: "main", name: "Main", members: ["a/opus", "b/flash"], routing: "order", ready: true,
     classifier: "c/mimo", classifierMore: ["d/haiku"],
-    rules: [{ use: "a/opus", intent: "complex" }], memberInfo: ["a/opus", "b/flash"].map(member) }],
+    rules: [{ use: "a/opus", intent: "complex" }], memberInfo: ["a/opus", "b/flash"].map(member) },
+  { id: "solo", name: "Solo", members: ["a/opus", "b/flash"], routing: "order", ready: true, effort: "auto",
+    classifier: "c/mimo", memberInfo: ["a/opus", "b/flash"].map(member) }],
   pools: [],
 });
 const now = Date.now();
@@ -175,6 +178,26 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await page.waitForFunction(() => !document.querySelector(".rt-gedit"));
         const saved = saves(posts).at(-1).body;
         assert.deepEqual([saved.classifier, saved.classifierMore], ["e/mini", ["d/haiku"]]);
+
+        // a group's only classifier can be taken out too (#8570): with the
+        // effort picked per turn, removing it goes back to the agent's
+        const solo = page.locator(".rt-group", { hasText: "Solo" });
+        await press(page, solo.locator("button", { hasText: w.edit }));
+        const soloEd = page.locator(".rt-gedit");
+        const soloCls = soloEd.locator(".rt-classifier");
+        await soloCls.waitFor();
+        assert.deepEqual(await chips(soloCls), ["mimo"]);
+        const soloRm = soloCls.locator(`.rt-cx[title="${w.rm}"]`);
+        assert.equal(await soloRm.count(), 1, "the only classifier has no ×");
+        await soloCls.locator(".rt-c").evaluate((e) => e.scrollIntoView({ block: "center" }));
+        await soloCls.locator(".rt-c").hover();
+        await press(page, soloRm);
+        assert(await soloCls.isHidden(), "the classifier row stays after its last classifier is removed");
+        await press(page, soloEd.locator("button.primary", { hasText: w.save }));
+        await page.waitForFunction(() => !document.querySelector(".rt-gedit"));
+        const soloSaved = saves(posts).at(-1).body;
+        assert.equal(soloSaved.id, "solo");
+        assert.deepEqual([soloSaved.effort, soloSaved.classifier, soloSaved.classifierMore], ["", "", []]);
         assert.deepEqual(errors, []);
       });
     }
