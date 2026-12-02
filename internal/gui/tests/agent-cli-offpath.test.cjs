@@ -16,11 +16,12 @@ const { chromium, webkit } = require("playwright");
 const assets = path.resolve(__dirname, "../assets");
 const models = ["model-a", "model-b"].map((m) => ({ value: m, label: m }));
 const agent = (id, name) => ({ id, name, path: "~/." + id + "/config.toml", fields: [{ key: "model", label: "model", value: "model-a", options: models }] });
-const AGENTS = [agent("codex", "Codex"), agent("gemini", "Gemini CLI")];
+const AGENTS = [agent("codex", "Codex"), agent("gemini", "Gemini CLI"), agent("opencode", "OpenCode")];
 const BIN = "/Users/u/.nvm/versions/node/v22.12.0/bin/codex";
 const CLIS = {
   codex: { version: "0.162.1", path: BIN, offPath: true },
   gemini: { version: "0.60.0", latest: "0.60.0", via: "npm", command: "npm install -g @google/gemini-cli@latest", path: "/opt/homebrew/bin/gemini" },
+  opencode: { version: "2.2.4", latest: "2.2.5", via: "self", auto: true, offPath: true, path: "/home/u/.opencode/bin/opencode" },
 };
 
 function server(lang) {
@@ -62,12 +63,12 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       return page;
     };
 
-    for (const [lang, said, tip] of [
-      ["en", "Not on your terminal's PATH", `magpie found Codex 0.162.1 at ${BIN}. That folder is one magpie looks in, but your terminal's PATH doesn't have it`],
-      ["zh", "不在终端的 PATH 里", `magpie 在 ${BIN} 找到了 Codex 0.162.1。`],
-      ["zh-TW", "不在終端機的 PATH 裡", `magpie 在 ${BIN} 找到了 Codex 0.162.1。`],
-      ["ja", "ターミナルの PATH にありません", `magpie は Codex 0.162.1 を ${BIN} で見つけました。`],
-      ["de", "Nicht im PATH des Terminals", `magpie hat Codex 0.162.1 unter ${BIN} gefunden.`],
+    for (const [lang, said, tip, auto] of [
+      ["en", "Not on your terminal's PATH", `magpie found Codex 0.162.1 at ${BIN}. That folder is one magpie looks in, but your terminal's PATH doesn't have it`, "updates itself"],
+      ["zh", "不在终端的 PATH 里", `magpie 在 ${BIN} 找到了 Codex 0.162.1。`, "会自动更新"],
+      ["zh-TW", "不在終端機的 PATH 裡", `magpie 在 ${BIN} 找到了 Codex 0.162.1。`, "會自動更新"],
+      ["ja", "ターミナルの PATH にありません", `magpie は Codex 0.162.1 を ${BIN} で見つけました。`, "自動更新されます"],
+      ["de", "Nicht im PATH des Terminals", `magpie hat Codex 0.162.1 unter ${BIN} gefunden.`, "aktualisiert sich automatisch"],
     ]) {
       await t.test(lang + ": the note and where, beside the version", async () => {
         const page = await open(lang);
@@ -78,6 +79,11 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         // one on the terminal's PATH: no note, its tip as before
         assert.equal(await page.locator(`${row("gemini")} .ag-offpath`).count(), 0);
         assert.equal(await page.locator(`${row("gemini")} .ag-ver`).textContent(), "0.60.0");
+        const oc = page.locator(row("opencode"));
+        const title = await oc.locator(".ag-ver").getAttribute("title");
+        assert(title.startsWith(`OpenCode 2.2.4 · ${auto}\n`), title);
+        assert(title.includes(CLIS.opencode.path), title);
+        assert.equal(await oc.locator(".ag-up").count(), 0);
         // the version, then the note, on one line with the name
         const order = await page.locator(`${row("codex")} .ag-cli > *`).evaluateAll((xs) => xs.map((x) => x.classList.contains("ag-offpath") ? "note" : "ver"));
         assert.deepEqual(order, ["ver", "note"]);

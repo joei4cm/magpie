@@ -679,6 +679,7 @@ func TestGrokInstalled(t *testing.T) {
 		link(t, "../downloads/"+name, bin)
 	}
 	install("")
+	file(t, filepath.Join(home, ".grok", "config.toml"), "[cli]\nauto_update = false\n")
 
 	served := map[string]string{"/stable": "1.0.50\n", "/alpha": "1.0.51-alpha.2\n"}
 	rel := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
