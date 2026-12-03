@@ -92,6 +92,16 @@ func TestMarkTOMLOff(t *testing.T) {
 	}
 }
 
+func TestDelTOMLTopTakesMagpieNoteWithKey(t *testing.T) {
+	p := tmpFile(t, "config.toml", "model = \"gpt-5\"\n# magpie: points at magpie's local gateway\nopenai_base_url = \"http://127.0.0.1:3425/backend-api/codex\"\n\n[projects.\"/x\"]\ntrust_level = \"trusted\"\n")
+	if err := DelTOMLTop(p, "openai_base_url"); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, p); strings.Contains(got, "magpie:") || strings.Contains(got, "openai_base_url") {
+		t.Fatalf("note or key outlived the delete:\n%s", got)
+	}
+}
+
 func TestMarkYAML(t *testing.T) {
 	marking(t)
 	p := tmpFile(t, "config.yaml", "model:\n  default: gpt-5\n")

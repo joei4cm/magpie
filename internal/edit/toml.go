@@ -500,7 +500,11 @@ func DelTOMLTop(path string, keys ...string) error {
 	at := 0
 	for _, kv := range doc.root.keys {
 		if drop[kv.name] {
-			out = append(out, lines[at:kv.from]...)
+			from := kv.from
+			for from > at && IsNote(lines[from-1]) {
+				from--
+			}
+			out = append(out, lines[at:from]...)
 			at = kv.to
 		}
 	}

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yetone/magpie/internal/edit"
 	"github.com/yetone/magpie/internal/provider"
 )
 
@@ -65,5 +66,138 @@ func TestCodexSwitchOnlyKeepsCodexOffTheGateway(t *testing.T) {
 		if got := read(); !strings.Contains(got, `openai_base_url = "`+base+`"`) {
 			t.Fatalf("switch-only %v: the user's base URL taken away:\n%s", only, got)
 		}
+	}
+}
+
+// A model that needs the gateway cannot silently reconnect Codex while the
+// user has asked for sign-in switching alone.
+func TestCodexSwitchOnlyRefusesGatewayModel(t *testing.T) {
+	me, _ := json.Marshal(codexChatGPTAuth("me@example.com", "acct-1"))
+	home, read := codexHome(t, string(me), "model = \"gpt-5.5\"\n")
+	if err := provider.SetSwitchOnly("codex", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := codex(home).Pick("model", "fake/m1"); err == nil {
+		t.Fatal("gateway model was accepted with switch-only on")
+	}
+	if got := read(); strings.Contains(got, "openai_base_url") || !strings.Contains(got, `model = "gpt-5.5"`) {
+		t.Fatalf("the refused pick changed Codex's route or model:\n%s", got)
+	}
+}
+
+// A connected Codex has a base URL written by magpie. Enabling switch-only
+// must take that route away, while leaving its own model usable.
+func TestCodexSwitchOnlyDisconnectsMagpieRoute(t *testing.T) {
+	me, _ := json.Marshal(codexChatGPTAuth("me@example.com", "acct-1"))
+	home, read := codexHome(t, string(me), "model = \"gpt-5.5\"\n")
+	cx := codex(home)
+	if ok, err := cx.Join(); !ok || err != nil {
+		t.Fatalf("join: %v, %v", ok, err)
+	}
+	if got := read(); !strings.Contains(got, "openai_base_url") {
+		t.Fatalf("join did not write the route:\n%s", got)
+	}
+	if err := provider.SetSwitchOnly("codex", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := cx.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if got := read(); strings.Contains(got, "openai_base_url") || !strings.Contains(got, `model = "gpt-5.5"`) {
+			t.Fatalf("switch-only sync %d left Codex routed or lost its model:\n%s", i, got)
+		}
+		if err := cx.Sync(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := provider.SetSwitchOnly("codex", false); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := cx.Join(); !ok || err != nil {
+		t.Fatalf("join after switch-only off: %v, %v", ok, err)
+	}
+	if got := read(); !strings.Contains(got, "openai_base_url") {
+		t.Fatalf("join after switch-only off did not restore the route:\n%s", got)
+	}
+}
+
+// A Codex connected with magpie as its provider is taken back to the model
+// it had before, too.
+func TestCodexSwitchOnlyDisconnectsMagpieProvider(t *testing.T) {
+	MarkWritten()
+	t.Cleanup(func() { edit.Mark = nil })
+	home, read := codexHome(t, "", "model = \"gpt-5.5\"\n")
+	cx := codex(home)
+	if err := cx.Pick("model", "fake/m1"); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(); !strings.Contains(got, `model_provider = "magpie"`) || !strings.Contains(got, "# magpie:") {
+		t.Fatalf("pick did not mark its route through magpie:\n%s", got)
+	}
+	me, _ := json.Marshal(codexChatGPTAuth("me@example.com", "acct-1"))
+	if err := os.WriteFile(filepath.Join(home, ".codex", "auth.json"), me, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := provider.SetSwitchOnly("codex", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := cx.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(); strings.Contains(got, "openai_base_url") || strings.Contains(got, `model_provider = "magpie"`) || !strings.Contains(got, `model = "gpt-5.5"`) {
+		t.Fatalf("switch-only left the magpie provider or lost the original model:\n%s", got)
+	}
+}
+
+// A note on a different key cannot make a user's base URL magpie's.
+func TestCodexSwitchOnlyKeepsUserBaseBesideMarkedKey(t *testing.T) {
+	me, _ := json.Marshal(codexChatGPTAuth("me@example.com", "acct-1"))
+	base := codexGatewayURL()
+	home, read := codexHome(t, string(me), "model = \"gpt-5.5\"\n# magpie: another setting\nopenai_base_url_extra = \"x\"\nopenai_base_url = \""+base+"\"\n")
+	if err := provider.SetSwitchOnly("codex", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := codex(home).Sync(); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(); !strings.Contains(got, `openai_base_url = "`+base+`"`) {
+		t.Fatalf("the user's base URL was removed:\n%s", got)
+	}
+}
+
+// Switch-only still repairs an old reference to a missing model catalog.
+func TestCodexSwitchOnlyMendsGoneCatalog(t *testing.T) {
+	me, _ := json.Marshal(codexChatGPTAuth("me@example.com", "acct-1"))
+	home, read := codexHome(t, string(me), "model = \"gpt-5.5\"\n")
+	list := filepath.Join(home, ".codex", "magpie-models.json")
+	cfg := filepath.Join(home, ".codex", "config.toml")
+	if err := os.WriteFile(cfg, []byte("model = \"gpt-5.5\"\nmodel_catalog_json = \""+filepath.ToSlash(list)+"\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := provider.SetSwitchOnly("codex", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := codex(home).Sync(); err != nil {
+		t.Fatal(err)
+	}
+	if g := namesGone(home); g != "" {
+		t.Fatalf("config still names missing catalog %s:\n%s", g, read())
+	}
+}
+
+// A route written by an older magpie carries its note even when the stash
+// mark is gone. The note is enough to take it away under switch-only.
+func TestCodexSwitchOnlyTakesOutMarkedBaseURL(t *testing.T) {
+	me, _ := json.Marshal(codexChatGPTAuth("me@example.com", "acct-1"))
+	home, read := codexHome(t, string(me), "model = \"gpt-5.5\"\n# magpie: points at magpie's local gateway\nopenai_base_url = \""+codexGatewayURL()+"\"\n")
+	if err := provider.SetSwitchOnly("codex", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := codex(home).Sync(); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(); strings.Contains(got, "openai_base_url") || strings.Contains(got, "magpie:") || !strings.Contains(got, `model = "gpt-5.5"`) {
+		t.Fatalf("switch-only left the marked route or lost its model:\n%s", got)
 	}
 }

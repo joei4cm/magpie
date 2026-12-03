@@ -1722,6 +1722,33 @@ func codexIn(at place) *Agent {
 		}
 		return viaBase() && s[at.key("codex.failover")] == "1"
 	}
+	// baseOurs says whether the gateway URL is one magpie wrote, rather than
+	// a base URL the user wrote by hand (#856). The stash marks the routes
+	// magpie writes now; the note over the key covers one an older magpie
+	// wrote before those marks, or after its stash was lost.
+	baseOurs := func() bool {
+		if !viaBase() {
+			return false
+		}
+		if joined() || beside() || failingOver() {
+			return true
+		}
+		b, err := edit.Read(path)
+		if err != nil {
+			return false
+		}
+		lines := strings.Split(string(b), "\n")
+		for i, line := range lines {
+			if strings.HasPrefix(strings.TrimSpace(line), "[") {
+				break
+			}
+			key, _, ok := strings.Cut(line, "=")
+			if ok && i > 0 && strings.TrimSpace(key) == "openai_base_url" && edit.IsNote(lines[i-1]) {
+				return true
+			}
+		}
+		return false
+	}
 	modelOptions := func(withMagpie bool) []Option {
 		var own []Option
 		// each of Codex's own says which way it goes, as Claude Code's do:
@@ -1863,6 +1890,57 @@ func codexIn(at place) *Agent {
 		forgetValues(taken)
 		return was, nil
 	}
+	switchOnlyErr := func() error {
+		return fmt.Errorf("Codex is set to only switch its sign-in; run magpie accounts switch-only codex off before connecting it to magpie")
+	}
+	// offGateway takes out the route magpie wrote when the user asks for
+	// sign-in switching alone. A base URL the user wrote stays (#856), and
+	// the model goes back to the one magpie replaced where it can.
+	offGateway := func() error {
+		if !provider.SwitchOnly("codex") {
+			return nil
+		}
+		if err := dropMirrorFailover(); err != nil {
+			return err
+		}
+		if !routed() {
+			return nil
+		}
+		ours := baseOurs()
+		if !asProvider() && !ours {
+			return nil
+		}
+		userBase := ""
+		if viaBase() && !ours {
+			userBase = get("openai_base_url")
+		}
+		now := get("model")
+		was, err := unroute()
+		if err != nil {
+			return err
+		}
+		switch {
+		case now != "" && !isMagpie(now):
+		case was != "" && !isMagpie(was):
+			err = edit.SetTOMLTop(path, edit.KV{Path: "model", Value: was})
+		case isMagpie(get("model")):
+			err = edit.DelTOMLTop(path, "model")
+		}
+		if err != nil {
+			return err
+		}
+		if userBase != "" {
+			if err := edit.SetTOMLTop(path, edit.KV{Path: "openai_base_url", Value: userBase}); err != nil {
+				return err
+			}
+		}
+		if err := asyncCompaction(false); err != nil {
+			return err
+		}
+		dropList()
+		forget(at.key("codex.model"), at.key("codex.effort"), at.key("codex.effort_set"), at.key("codex.provider"), at.key("codex.catalog"), at.key("codex.out_own"), at.key("codex.out_stand"))
+		return settle()
+	}
 	restoreOutOwn := func(own string) error {
 		mark := "codex.joined"
 		if stashShared()[at.key("codex.joined")] != "1" {
@@ -1926,6 +2004,9 @@ func codexIn(at place) *Agent {
 				return fmt.Errorf("Codex's sign-in is magpie API, and magpie serves no %s: switch Codex's ChatGPT subscription on in magpie, or set Codex's sign-in to ChatGPT", v)
 			}
 			v = id
+		}
+		if isMagpie(v) && provider.SwitchOnly("codex") {
+			return switchOnlyErr()
 		}
 		if isMagpie(v) {
 			if err := dropMirrorFailover(); err != nil {
@@ -2126,6 +2207,9 @@ func codexIn(at place) *Agent {
 		// was on, the one last picked in its /model (the owner: 让 Codex 记住
 		// 上次的选择), and magpie's models join its list
 		Join: func() (bool, error) {
+			if provider.SwitchOnly("codex") {
+				return false, switchOnlyErr()
+			}
 			if api() || !chatGPT() || out() || isMagpie(get("model")) {
 				return false, nil
 			}
@@ -2248,6 +2332,11 @@ func codexIn(at place) *Agent {
 			defer bringOfficial()
 			defer bringOver()
 			defer bringBack()
+			if provider.SwitchOnly("codex") {
+				if err := offGateway(); err != nil {
+					return err
+				}
+			}
 			// model_catalog_json naming magpie's list with the list gone,
 			// as an older magpie's Disconnect could leave it (zwaydot on
 			// X): Codex loads no config at all then. Connected or not, the
@@ -2270,6 +2359,9 @@ func codexIn(at place) *Agent {
 			}
 			if err := asyncCompaction(routed()); err != nil {
 				return err
+			}
+			if provider.SwitchOnly("codex") {
+				return nil
 			}
 			// model_provider = "magpie" left with its table gone (taken by
 			// another tool, or a hand edit), which keeps Codex from loading

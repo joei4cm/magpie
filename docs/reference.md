@@ -2662,11 +2662,12 @@ sign-in (`auth.json`) as above. Connected, a request the signed-in account
 has no allowance for goes on to the others through the gateway. *Only
 switch Codex's sign-in* under Providers › ChatGPT (or `magpie accounts
 switch-only codex on`) keeps Codex's requests off magpie even then
-(#1907). An `openai_base_url` you wrote yourself stays. The
-Codex app and a running `codex app-server` read the sign-in when they
-start, so one already open stays on its account until it is opened again;
-a new `codex` session takes the new one. Connected to magpie, Codex's
-requests go through it as before.
+(#1907). Turning it on removes the `openai_base_url` magpie wrote and puts
+back the model it replaced; picking a magpie model or connecting Codex is
+refused until switch-only is off. An `openai_base_url` you wrote yourself
+stays. The Codex app and a running `codex app-server` read the sign-in when
+they start, so one already open stays on its account until it is opened
+again; a new `codex` session takes the new one.
 
 *Only switch Claude Code's sign-in* under Providers › Claude (or `magpie
 accounts switch-only claude on`) keeps the Claude accounts to Claude
