@@ -32,7 +32,7 @@ const groups = () => ({
     memberInfo: members.map((id) => ({ id, ready: true })) }],
 });
 
-function serve(lang, posts) {
+function serve(lang, posts, groupData = groups) {
   const state = { agents: [{ id: "codex", name: "Codex", path: "/test/codex", fields: [] }], profiles: [], settings: { lang, theme: "light" } };
   return async (r) => {
     const url = new URL(r.request().url());
@@ -46,10 +46,10 @@ function serve(lang, posts) {
       return json({ mine: true, now: new Date().toISOString(), seq: 1, totals: { requests: 0, rerouted: 0, errors: 0 }, routes: [] });
     }
     if (url.pathname === "/api/gateway/history") return json({ cut: false, days: [], routes: [] });
-    if (url.pathname === "/api/groups") return json(groups());
+    if (url.pathname === "/api/groups") return json(groupData());
     if (url.pathname.startsWith("/api/groups/")) {
       posts.push({ path: url.pathname, body: JSON.parse(r.request().postData() || "{}") });
-      return json(groups());
+      return json(groupData());
     }
     if (url.pathname === "/api/providers") return json({ providers: [], presets: [], excluded: [], gateway: { running: true, window: true, url: "http://127.0.0.1:3999" } });
     if (url.pathname.startsWith("/api/")) return json({});
@@ -181,6 +181,52 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         "By weight: each model takes its share of the requests by the weight set beside it — one weighing 3 three for every one a model weighing 1 takes, spread out rather than in bursts. One resting after a failure leaves the round and the others share its requests; the next model is the fallback when one fails.",
       ].filter((k) => !I18N.zh[k] || !I18N["zh-TW"][k] || !I18N.ja[k] || !I18N.de[k]));
       assert.deepEqual(missing, [], "every string has its translations");
+      assert.deepEqual(errors, []);
+    });
+  }
+}
+
+for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
+  for (const lang of ["en", "zh", "zh-TW", "ja", "de"]) {
+    test(`${engine} ${lang}: sort group members by model and provider`, async (t) => {
+      const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
+      t.after(() => browser.close());
+      const page = await (await browser.newContext({ viewport: { width: 420, height: 1400 }, reducedMotion: "reduce" })).newPage();
+      page.setDefaultTimeout(5000);
+      page.setDefaultNavigationTimeout(60000);
+      const posts = [], errors = [];
+      page.on("pageerror", (e) => errors.push(e.message));
+      const withPattern = () => {
+        const data = groups();
+        data.groups[0].match = ["rl/kimi*"];
+        data.groups[0].matched = ["rl/kimi-k2.6"];
+        return data;
+      };
+      await page.route("**/*", serve(lang, posts, withPattern));
+      await page.goto("http://magpie.test/?view=groups");
+      const tr = (k) => page.evaluate(([lang, k]) => lang === "en" ? k : I18N[lang][k] || k, [lang, k]);
+      const card = page.locator(".rt-group", { hasText: "Sol" });
+      await card.waitFor();
+      await card.locator("button", { hasText: await tr("Edit") }).click();
+      const ed = page.locator(".rt-gedit");
+      const order = async () => (await ed.locator(".fbl").first().locator(":scope > .fbrow .n > span:first-child").allTextContents())
+        .map((x) => ["gpt-6.1-sol", "glm-5", "o4-mini", "kimi-k2.6"].find((n) => x.includes(n)));
+      const byModel = ed.getByRole("button", { name: await tr("Sort by model name"), exact: true });
+      assert.equal(await page.evaluate(() => document.scrollingElement.scrollWidth <= innerWidth), true, "sorting controls fit the narrow page");
+      await reach(page, byModel);
+      await byModel.click();
+      assert.deepEqual(await order(), ["glm-5", "gpt-6.1-sol", "kimi-k2.6", "o4-mini"]);
+      const byProvider = ed.getByRole("button", { name: await tr("Sort by provider"), exact: true });
+      await reach(page, byProvider);
+      await byProvider.click();
+      assert.deepEqual(await order(), ["gpt-6.1-sol", "glm-5", "kimi-k2.6", "o4-mini"]);
+      const save = ed.locator("button.primary", { hasText: await tr("Save") });
+      await reach(page, save);
+      await save.click();
+      await page.waitForFunction(() => !document.querySelector(".rt-gedit"));
+      const sent = posts.find((p) => p.path === "/api/groups/save");
+      assert.deepEqual(sent.body.members, ["oa/gpt-6.1-sol:high", "rl/glm-5", "rl/o4-mini"]);
+      assert.deepEqual(sent.body.placed, ["oa/gpt-6.1-sol:high", "rl/glm-5", "rl/kimi-k2.6", "rl/o4-mini"]);
       assert.deepEqual(errors, []);
     });
   }

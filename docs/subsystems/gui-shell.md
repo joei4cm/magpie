@@ -378,6 +378,15 @@ with one on names no routing, and the mode paragraph says how to get one
 (`LONE`). The header is drawn again when the groups come in (`headOf`).
 See `routing-mode-goes.test.cjs`.
 
+### Routing group member order
+
+The group editor in [`plugins/routing/client.js`](../../internal/gui/assets/plugins/routing/client.js)
+can reorder members once by provider or model name, alongside manual moves
+and sorting by weight. Equal names keep their earlier order. Saving writes
+that order through the existing group save, including `placed` for members
+found by patterns; the new order is used for routing and fallback, not just
+for display. See `group-member-weight.test.cjs`.
+
 ### Routing group editor's member logos
 
 A group's editor (`.rt-gedit` in

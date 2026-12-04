@@ -9700,6 +9700,21 @@ function routingPage(part) {
     sortBtn.title = t("Heaviest first. When a model fails, the next one in this order takes over");
     const byWeight = () => d.members.map((id, i) => [id, i]).sort(([a, i], [b, j]) => Math.max(d.weights[b] || 0, 1) - Math.max(d.weights[a] || 0, 1) || i - j).map(([id]) => id);
     sortBtn.onclick = () => { d.members = byWeight(); draw(); };
+    // These reorder once, like the weight action; saving the editor makes
+    // this the group's routing order, including members found by patterns.
+    const nameSort = (key, label) => {
+      const b = el("button", "text rt-nsort", t(label));
+      b.type = "button";
+      b.title = t("The first answers for what the model can do. In order, they are tried top first.");
+      b.onclick = () => {
+        d.members = d.members.map((id, i) => ({ id, i, name: memberParts(g, id)[key] || id }))
+          .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }) || a.i - b.i)
+          .map((x) => x.id);
+        draw();
+      };
+      return b;
+    };
+    const providerSort = nameSort("pv", "Sort by provider"), modelSort = nameSort("mn", "Sort by model name");
     // moveMember puts the member at `from` at `to`, a pattern's as well as
     // one named (usrname1833 on Discord: provider.Group.Placed), and keeps
     // the keyboard on its handle when it was there
@@ -10130,6 +10145,7 @@ function routingPage(part) {
       });
       addBtn.querySelector("span").textContent = t(d.members.length ? "Add another model" : "Add a model");
       sortBtn.hidden = d.routing !== "weight" || byWeight().every((id, i) => d.members[i] === id);
+      providerSort.hidden = modelSort.hidden = d.members.length < 2;
     };
     // the picker stays open for as many models as are wanted, each ticked
     // once in, and says which other groups a model is in already (PAMI on
@@ -10171,7 +10187,7 @@ function routingPage(part) {
       } }, addBtn, ev);
     };
     const adds = el("div", "rt-madds");
-    adds.append(addBtn, sortBtn);
+    adds.append(addBtn, sortBtn, providerSort, modelSort);
     box.append(list, adds);
     draw();
     const mw = el("div");
