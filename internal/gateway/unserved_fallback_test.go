@@ -132,3 +132,72 @@ func TestGroupFailsOverAModelTheRelayDoesNotKnow(t *testing.T) {
 		t.Errorf("modelRefused false: the model wouldn't rest alone on its key")
 	}
 }
+
+// agyUnserved400 is the agy bridge's answer for a model another of the
+// user's signed-in agy accounts lists and this one doesn't, as the
+// reporter of #9129 received it: a 400 the request isn't at fault for,
+// whose words name the account, not the request.
+const agyUnserved400 = `{"code":null,"message":"Antigravity (local agy CLI): agy bridge: model gemini-4-neon is unavailable to this agy account; another signed-in agy account lists it (HTTP 400, invalid_request_error)","param":null,"type":"invalid_request_error"}`
+
+// A member whose agy account doesn't serve the model hands the request to
+// the group's next one, and the model rests on that account alone: the
+// same account answers again for its other models, and the next route for
+// this model starts at the member that serves it (#9129: the turn ended
+// at the account, `handed_on=false`, and it was picked first again on
+// every route for nine minutes while another account of the same pool
+// answered).
+func TestGroupFailsOverAModelAnotherAgyAccountLists(t *testing.T) {
+	fresh(t)
+	a := &scripted{replies: []reply{{400, "", agyUnserved400}}}
+	b := &scripted{replies: []reply{{200, "", chatOK}}}
+	scriptedOn(t, "agyx", provider.Chat, a)
+	scriptedOn(t, "b", provider.Chat, b)
+	if err := provider.SaveGroup(provider.Group{Name: "G", Members: []string{"agyx/m", "b/m"}, Routing: provider.Ordered}); err != nil {
+		t.Fatal(err)
+	}
+	s := New()
+	code, body := postAs(t, s, "", `{"model":"group/g","messages":[{"role":"user","content":"hi"}]}`)
+	if code != 200 || !strings.Contains(body, "hello") || a.n != 1 || b.n != 1 {
+		t.Fatalf("%d %s (agyx %d, b %d)", code, body, a.n, b.n)
+	}
+	r := s.trace.routes[len(s.trace.routes)-1]
+	if len(r.Tries) != 2 || r.Tries[0].Status != 400 || r.Tries[0].Fail != failOther {
+		t.Fatalf("tries %+v", r.Tries)
+	}
+	if rest := r.Tries[0].Rest; rest == nil || rest.Key != "agyx/m" {
+		t.Fatalf("the model alone was to rest: %+v", r.Tries[0].Rest)
+	}
+
+	// the rested seat is passed over: the next group request, as the
+	// reporter's next route was, is answered by the member that serves
+	// the model, and the account without it is not asked first again
+	code, body = postAs(t, s, "", `{"model":"group/g","messages":[{"role":"user","content":"hi"}]}`)
+	if code != 200 || !strings.Contains(body, "hello") || a.n != 1 || b.n != 2 {
+		t.Fatalf("next: %d %s (agyx %d, b %d)", code, body, a.n, b.n)
+	}
+
+	for _, x := range []struct {
+		body string
+		want bool
+	}{
+		{agyUnserved400, true},
+		// as the plugin says it without magpie's envelope around it
+		{`Antigravity (local agy CLI): agy bridge: model gemini-4-neon is unavailable to this agy account; another signed-in agy account lists it (HTTP 400, invalid_request_error)`, true},
+		{`{"error":{"message":"agy bridge: model gemini-4-neon is unavailable to this agy account"}}`, true},
+		// the rule is scoped to the bridge's wording: another vendor's
+		// "unavailable" is not read as a model this account lacks
+		{`{"error":{"message":"model gpt-x is unavailable right now, please try again later"}}`, false},
+		// a request at fault stays the agent's
+		{`{"error":{"message":"Invalid parameter: messages.3.content"}}`, false},
+	} {
+		if got := retryable(400, []byte(x.body)); got != x.want {
+			t.Errorf("retryable(400, %s) = %v", x.body, got)
+		}
+		if x.want && shapeRefused(400, []byte(x.body)) {
+			t.Errorf("shapeRefused(400, %s) = true; an unserved model rests, it is not a shape", x.body)
+		}
+	}
+	if !modelRefused(400, []byte(agyUnserved400)) {
+		t.Errorf("modelRefused false: the model wouldn't rest alone on its account")
+	}
+}
