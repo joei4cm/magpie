@@ -51,6 +51,7 @@ func writeVendorErrorFrom(w http.ResponseWriter, proto, upstream provider.Protoc
 		// the agent's shape drops WorkBuddy's code, which says whether
 		// another member may answer (wbModelState, #8096)
 		h.modelState = h.modelState || wbModelState(p, res.StatusCode, body)
+		h.emptyError = emptyError(res.StatusCode, body)
 	} else {
 		msg = told
 	}

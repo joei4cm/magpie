@@ -7,6 +7,13 @@ doesn't speak the agent's API, the gateway translates. When an upstream
 fails before any of the reply is sent, the gateway moves to the next
 candidate.
 
+For HTTP 400 and 422, `retryable` also permits another candidate when the
+body is empty or a JSON object with no non-null error and only request ID
+metadata. A body with another field, a non-null error, malformed JSON or
+more than 64 KiB keeps the existing classification. This can send a failed
+request to another member when the vendor gave no reason; an ordinary
+unrecognized error message remains terminal.
+
 This page covers how a request is routed. Plugins that change requests and
 replies are in [Gateway middleware](gateway-middleware.md). Subscriptions
 served by a plugin are in [Provider and plugin ownership](provider-plugins.md).

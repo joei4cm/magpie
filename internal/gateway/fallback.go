@@ -2492,6 +2492,42 @@ func elsewhereWeighed(left []candidate, w []Weighed, c candidate) ([]candidate, 
 	return out, outW
 }
 
+// emptyError says the vendor gave no reason for a 400 or 422. Only an
+// empty body or an object containing a null error and request identifiers
+// is known to say nothing; an unrecognized field may be a reason.
+func emptyError(status int, body []byte) bool {
+	if status != 400 && status != 422 {
+		return false
+	}
+	body = bytes.TrimSpace(body)
+	if len(body) == 0 {
+		return true
+	}
+	if len(body) > 64*1024 || body[0] != '{' {
+		return false
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(body, &fields) != nil {
+		return false
+	}
+	for key, value := range fields {
+		switch key {
+		case "error":
+			if string(value) != "null" {
+				return false
+			}
+		case "request_id", "requestId":
+			var id string
+			if json.Unmarshal(value, &id) != nil {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 // retryable says whether another provider may do better with a request
 // that failed this way: the vendor was busy, out of quota or failing, or
 // this key or provider can't serve it — not the request itself at fault.
@@ -2554,7 +2590,7 @@ func retryable(status int, body []byte) bool {
 		// WorkBuddy's 400. Another member may take the same prompt
 		return true
 	case status == 400, status == 422:
-		return quotaWords.Match(body) || unservedWords.Match(body) || refusedWords.Match(body) || shapeWords.Match(body) || unsaidWords.Match(body) || regionWords.Match(body) || zhipuImageRefusal.Match(body) || wrongEndpoint(status, body) ||
+		return emptyError(status, raw) || quotaWords.Match(body) || unservedWords.Match(body) || refusedWords.Match(body) || shapeWords.Match(body) || unsaidWords.Match(body) || regionWords.Match(body) || zhipuImageRefusal.Match(body) || wrongEndpoint(status, body) ||
 			// a relay's own word that the provider behind it turned the
 			// request away (#4632): another member may answer
 			upstreamFailedWords.Match(body) ||
@@ -3314,6 +3350,8 @@ type holdWriter struct {
 	// the agent's shape, was WorkBuddy's 400 11133 (wbModelState): the
 	// told body no longer has the code (writeVendorErrorFrom)
 	modelState bool
+	// emptyError is set from the vendor's body before it is rewritten.
+	emptyError bool
 	// budgeted says firstWait was cut to what was left of the walk's
 	// total time (groupBudget), so its running out is the budget's end,
 	// not this member being slow (#5113)
@@ -4301,7 +4339,7 @@ func (h *holdWriter) failed() bool {
 	if h.refused {
 		return !h.passing
 	}
-	return !h.passing && h.code() >= 400 && (retryable(h.code(), h.errBody()) || h.modelState || wbModelState(h.p, h.code(), h.errBody()))
+	return !h.passing && h.code() >= 400 && (h.emptyError || retryable(h.code(), h.errBody()) || h.modelState || wbModelState(h.p, h.code(), h.errBody()))
 }
 
 // mayAskAgain tells whether a failure now is still held, for the request
