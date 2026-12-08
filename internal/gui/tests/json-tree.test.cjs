@@ -44,10 +44,19 @@ const call = (i, model, requestBody, responseBody) => ({
   time: new Date(now - (i + 1) * 60e3).toISOString(), agent: "codex", model, from: "responses", to: "responses", status: 200, ms: 1800, ttft: 1600,
   requestBody, responseBody,
 });
+// a conversation-shaped body: alternating text and tool parts, as a Claude or
+// Codex request with its every tool call is (#4192's reporter's case)
+const big = { model: "group/ds", stream: true, tools: request.tools, messages: [] };
+for (let i = 0; i < 300; i++) {
+  big.messages.push(i % 2
+    ? { role: "assistant", content: [{ type: "text", text: "MSG-" + i }, { type: "tool_use", id: "toolu_" + i, name: "Edit", input: { file_path: "/p/m" + i + ".go", old_string: "a" + i, new_string: "b" + i } }] }
+    : { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_" + (i - 1), content: [{ type: "text", text: "ok " + i }] }] });
+}
 const calls = [
   call(0, "codex/gpt-6-luna", JSON.stringify(request), JSON.stringify(response)),
   call(1, "codex/stream", JSON.stringify({ model: "gpt-6-luna", stream: true }), stream),
   call(2, "codex/cut", "{\"model\":\"gpt-6-luna\",\"input\":[{\"role\":\"user\"", "not json"),
+  call(3, "group/ds", JSON.stringify(big), JSON.stringify(response)),
 ];
 const providers = {
   providers: [{ id: "codex", name: "Codex", icon: "generic", models: [{ id: "gpt-6-luna", name: "gpt-6-luna", on: true }], agents: [] }],
@@ -79,10 +88,10 @@ function serve(lang, copied) {
 }
 
 const words = {
-  en: { items: "4 items", one: "1 item", copyValue: "Copy value", copyKey: "Click to copy the key", fold: "Fold", unfold: "Unfold", events: "Events", reply: "Reply" },
-  zh: { items: "4 项", one: "1 项", copyValue: "复制值", copyKey: "点击复制键名", fold: "收起", unfold: "展开", events: "事件", reply: "回复" },
-  ja: { items: "4 件", one: "1 件", copyValue: "値をコピー", copyKey: "クリックでキーをコピー", fold: "折りたたむ", unfold: "展開", events: "イベント", reply: "返信" },
-  de: { items: "4 Einträge", one: "1 Eintrag", copyValue: "Wert kopieren", copyKey: "Klicken, um den Schlüssel zu kopieren", fold: "Einklappen", unfold: "Aufklappen", events: "Ereignisse", reply: "Antwort" },
+  en: { items: "4 items", one: "1 item", copyValue: "Copy value", copyKey: "Click to copy the key", fold: "Fold", unfold: "Unfold", events: "Events", reply: "Reply", moreRe: /^Show \d+ more$/ },
+  zh: { items: "4 项", one: "1 项", copyValue: "复制值", copyKey: "点击复制键名", fold: "收起", unfold: "展开", events: "事件", reply: "回复", moreRe: /^显示其余 \d+ 个$/ },
+  ja: { items: "4 件", one: "1 件", copyValue: "値をコピー", copyKey: "クリックでキーをコピー", fold: "折りたたむ", unfold: "展開", events: "イベント", reply: "返信", moreRe: /^さらに \d+ 件表示$/ },
+  de: { items: "4 Einträge", one: "1 Eintrag", copyValue: "Wert kopieren", copyKey: "Klicken, um den Schlüssel zu kopieren", fold: "Einklappen", unfold: "Aufklappen", events: "Ereignisse", reply: "Antwort", moreRe: /^\d+ weitere anzeigen$/ },
 };
 const view = "#view-gateway";
 
@@ -253,5 +262,94 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         assert.deepEqual(errors, []);
       });
     }
+  }
+}
+
+// A conversation-shaped body (300 messages of text and tool parts) draws a
+// page at a time (#4192: opening such a panel built the whole tree, tens of
+// thousands of nodes, and froze the page). Its heavy parts open folded, each
+// click draws one page, and what the user unfolded stays unfolded across a
+// redraw. The bounds are node counts, not times, so they hold on any machine.
+for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
+  for (const lang of ["en", "zh", "ja", "de"]) {
+    test(`${engine} ${lang}: a wide JSON body draws a page at a time`, async (t) => {
+      const w = words[lang];
+      const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
+      const context = await browser.newContext({ viewport: { width: 1000, height: 760 }, reducedMotion: "reduce" });
+      const page = await context.newPage();
+      page.setDefaultTimeout(5000);
+      page.setDefaultNavigationTimeout(60000);
+      const errors = [];
+      page.on("pageerror", (e) => errors.push(e.message));
+      await page.route("**/*", serve(lang, []));
+      t.after(async () => {
+        if (process.env.ARTIFACT_DIR) {
+          await fs.mkdir(process.env.ARTIFACT_DIR, { recursive: true });
+          await page.screenshot({ path: path.join(process.env.ARTIFACT_DIR, `${engine}-${lang}-json-tree-page.png`), fullPage: true });
+        }
+        await browser.close();
+      });
+      await page.goto("http://magpie.test/?view=gateway");
+      const rows = page.locator("#activity .call-item");
+      await rows.nth(3).waitFor();
+      const reach = async (loc) => {
+        const [dy, x, y] = await loc.evaluate((e) => {
+          const v = document.querySelector("#view-gateway").getBoundingClientRect();
+          return [e.getBoundingClientRect().top - v.top - v.height / 2, v.left + 6, v.top + v.height / 2];
+        });
+        await page.mouse.move(x, y);
+        await page.mouse.wheel(0, dy);
+        let b = await loc.boundingBox();
+        for (let i = 0; i < 20; i++) {
+          await page.waitForTimeout(120);
+          const n = await loc.boundingBox();
+          if (n.y === b.y) break;
+          b = n;
+        }
+        return b;
+      };
+      const press = async (loc) => {
+        const b = await reach(loc);
+        await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+        await page.waitForTimeout(150);
+      };
+      const tree = () => rows.nth(3).locator(".call-body").nth(0).locator("code.jt");
+      const nodes = () => tree().evaluate((c) => c.querySelectorAll("*").length);
+      const msgsFold = () => tree().locator(".jt-head").filter({ hasText: '"messages"' }).locator(".jt-fold");
+      const msgsSum = () => tree().locator(".jt-head").filter({ hasText: '"messages"' }).locator(".jt-sum:not([hidden])");
+
+      // the panel of a row this far down the list sits past the view's fold,
+      // where the app's scroll-putback fights the reader's wheel: clicked on
+      // the element itself, for this test is of the paging, not the scroll
+      const click = (loc) => loc.evaluate((e) => e.click());
+
+      await press(rows.nth(3).locator(".call"));
+      // the heavy messages array opens folded: no page of it is drawn yet
+      assert.equal(await msgsFold().getAttribute("aria-expanded"), "false");
+      assert.equal(await tree().locator(".jt-more").count(), 0);
+      const opened = await nodes();
+      assert(opened > 10 && opened < 1000, `the tree opened on ${opened} nodes`);
+      assert((await tree().innerText()).includes('"stream"'), "the body's small parts are all there");
+
+      // one click draws one page, and says how much is left
+      await click(msgsSum());
+      assert.equal(await msgsFold().getAttribute("aria-expanded"), "true");
+      const more = tree().locator(".jt-more");
+      assert.match(await more.textContent(), w.moreRe);
+      assert((await tree().innerText()).includes('"role"'), "a page of messages is drawn");
+      const paged1 = await nodes();
+      assert(paged1 > opened && paged1 < 6000, `a page drew ${paged1} nodes`);
+      await click(more);
+      const paged2 = await nodes();
+      assert(paged2 > paged1 && paged2 < 10000, `the next page drew ${paged2} nodes`);
+      assert.match(await more.textContent(), w.moreRe);
+
+      // what the user unfolded stays unfolded when the list is drawn again
+      await page.evaluate(() => renderActivity());
+      await msgsFold().waitFor({ state: "attached" });
+      assert.equal(await msgsFold().getAttribute("aria-expanded"), "true", "an unfolded heavy part stays unfolded across a redraw");
+      assert.match(await more.textContent(), w.moreRe);
+      assert.deepEqual(errors, []);
+    });
   }
 }

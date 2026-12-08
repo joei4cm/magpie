@@ -1088,11 +1088,31 @@ function formatWireBody(raw) {
 // still reads as JSON. What is folded is kept by the body's key and the
 // node's path, across the redraws a new call brings.
 const jsonFolds = new Set();
+// heavy nodes the user has unfolded: their unfold outlives a redraw, as a
+// fold in jsonFolds does, though their weight would fold them again
+const jsonPinned = new Set();
 function jsonTree(v, key) {
   const code = el("code", "jt");
   code.append(jtNode(v, undefined, "", key + "|", ""));
   return code;
 }
+// children of one bracket are drawn a page at a time, by weight: a body
+// the gateway keeps up to 256 KB (a Codex or Claude conversation, its every
+// tool call) is tens of thousands of lines, and drawing them all when the
+// panel opened built as many DOM nodes at once and froze the page (#4192).
+// A page draws children until their weight — counted as the elements the
+// tree builds for each (a leaf's one, a bracket's own row and buttons) —
+// reaches JT_NODES; a child heavier than JT_FOLD is drawn folded, its {…}
+// saying how much it holds, so no one click draws more than a page. A small
+// body weighs less than one page and opens as it did.
+const JT_NODES = 1500, JT_FOLD = 400;
+const jsonCount = (v) => {
+  if (v === null || typeof v !== "object") return 1;
+  let n = 6; // the row it stands on, its fold, summary and copy buttons
+  if (Array.isArray(v)) { for (const x of v) n += jsonCount(x); }
+  else { for (const k in v) n += jsonCount(v[k]); }
+  return n;
+};
 function jtNode(v, k, indent, path, comma) {
   const f = document.createDocumentFragment();
   const head = el("span", "jt-head");
@@ -1142,26 +1162,51 @@ function jtNode(v, k, indent, path, comma) {
   head.prepend(tog);
   head.append(o, sum, copyV);
   f.append(kids, c, comma);
-  let built = false;
+  let built = false, shown = 0, close = null;
+  // heavy for its row count (jsonCount), and so opened folded below the
+  // root — unless the user has unfolded it, which a redraw keeps (jsonPinned)
+  const heavy = indent !== "" && jsonCount(v) > JT_FOLD;
+  const moreB = el("button", "link jt-more");
+  moreB.type = "button";
+  const page = () => {
+    const from = shown;
+    let weight = 0;
+    if (close) close.remove();
+    moreB.remove();
+    for (; shown < keys.length; shown++) {
+      if (shown > from && weight >= JT_NODES) break;
+      const kk = keys[shown];
+      weight += jsonCount(v[kk]);
+      kids.append("\n", jtNode(v[kk], arr ? undefined : kk, indent + "  ", path + "/" + kk, shown < keys.length - 1 ? "," : ""));
+    }
+    if (shown < keys.length) {
+      moreB.textContent = t("Show {n} more", { n: keys.length - shown });
+      kids.append(moreB);
+    }
+    kids.append(close = document.createTextNode("\n" + indent));
+  };
+  moreB.onclick = (ev) => { ev.stopPropagation(); page(); };
   const set = (folded) => {
     if (!folded && !built) { // its insides are drawn the first time it opens
       built = true;
-      keys.forEach((kk, i) => kids.append("\n", jtNode(v[kk], arr ? undefined : kk, indent + "  ", path + "/" + kk, i < keys.length - 1 ? "," : "")));
-      kids.append("\n" + indent);
+      page();
     }
     kids.hidden = folded;
     sum.hidden = !folded;
     tog.classList.toggle("open", !folded);
     tog.setAttribute("aria-expanded", String(!folded));
     tog.title = t(folded ? "Unfold" : "Fold");
-    if (folded) jsonFolds.add(path); else jsonFolds.delete(path);
+    if (folded) { jsonFolds.add(path); if (heavy) jsonPinned.delete(path); }
+    else { jsonFolds.delete(path); if (heavy) jsonPinned.add(path); }
   };
   // the box keeps its height across a fold, so what is below it, and the
   // page, stay where they are
   const keep = () => { const pre = tog.closest("pre"); if (pre) pre.style.minHeight = pre.offsetHeight + "px"; };
   tog.onclick = (ev) => { ev.stopPropagation(); keep(); set(!kids.hidden); };
   sum.onclick = (ev) => { ev.stopPropagation(); keep(); set(false); };
-  set(jsonFolds.has(path));
+  // a heavy node below the root opens folded ("" is the root's indent, from
+  // jsonTree and sseEventNode): its weight is in its {…}, drawn when asked
+  set(jsonFolds.has(path) || (heavy && !jsonPinned.has(path)));
   return f;
 }
 

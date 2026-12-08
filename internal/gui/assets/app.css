@@ -3321,6 +3321,9 @@ body.window .ag-sk-icon { width: 22px; height: 22px; border-radius: 6px; }
 .jt-sum { color: var(--muted); border-radius: 3px; }
 .jt-sum:hover { background: var(--pill-hover); color: var(--fg); }
 .jt-sum::after { content: " " attr(data-n) " "; font-size: .9em; color: var(--faint); }
+/* the next page of a bracket's children: a link in the tree's own size,
+   drawn as its last line before the closing bracket */
+.jt .jt-more { font-size: 10.5px; padding: 0 2px; }
 .call-body code.empty { color: var(--faint); font-family: var(--ui-font, var(--font)); }
 :where(html[data-fonts]) .call-body code.empty { font-style: var(--ui-style, inherit); font-weight: var(--ui-weight, inherit); font-stretch: var(--ui-stretch, 100%); }
 /* a call's HTTP headers both ways, folded under its bodies (wireHeadersView) */
