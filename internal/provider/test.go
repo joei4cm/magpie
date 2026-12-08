@@ -685,6 +685,23 @@ func (p Provider) testOne(ctx context.Context, model string) Result {
 	if p.testsTranslated() || client == "" && p.pluginTranslated(model) {
 		return p.testTranslated(ctx, model)
 	}
+	// vendor is the name the provider is asked for model by. On Vertex AI
+	// magpie's own id for one of its models carries the provider
+	// (`google-vertex/gemini-4-neon`, what every picker lists, #9252), and
+	// Google would read the part before the slash for a publisher model of
+	// its own: VertexPartner reads every slashed id for one of its partner
+	// models', so the test went to chat completions under a publisher that
+	// isn't one and came back 404. A real request is resolved first
+	// (Resolve), so a test asks as one: by the rest — a partner id keeps
+	// its own publisher, whose prefix isn't the provider's — while who
+	// serves the model, its keys and what the user disabled still read the
+	// name magpie knows it by.
+	vendor := model
+	if p.IsVertex() {
+		if pid, rest, ok := strings.Cut(model, "/"); ok && rest != "" && strings.EqualFold(pid, p.ID) {
+			vendor = rest
+		}
+	}
 	var protos []Protocol
 	for _, pr := range p.Speaks() {
 		if pr == Chat || pr == Responses || pr == Anthropic || pr == Gemini {
@@ -708,7 +725,7 @@ func (p Provider) testOne(ctx context.Context, model string) Result {
 		// an embedding or rerank model, at the OpenAI-style base's
 		// /embeddings or /rerank, where the gateway sends it (tiny)
 		proto = Chat
-	} else if apis := p.APIs(model); apis != nil {
+	} else if apis := p.APIs(vendor); apis != nil {
 		if i := slices.IndexFunc(protos, func(pr Protocol) bool { return slices.Contains(apis, pr) }); i >= 0 {
 			proto = protos[i]
 		}
@@ -743,7 +760,7 @@ func (p Provider) testOne(ctx context.Context, model string) Result {
 		}
 		return r
 	}
-	r := q.testOn(ctx, client, proto, model, UpstreamName(p, model))
+	r := q.testOn(ctx, client, proto, model, UpstreamName(p, vendor))
 	if !r.OK && client == "" && proto == Chat && r.Status == 400 && catalog.DrawsID(model) && catalog.PointsToImagesAPI(r.Error) {
 		// an image model its name doesn't place on the images API
 		// (agnes-image-2.5-flash, #1837), which the vendor turns away in
@@ -763,7 +780,7 @@ func (p Provider) testOne(ctx context.Context, model string) Result {
 		// Responses). As Codex it is asked with Codex's headers, as the
 		// gateway sends them on Responses and Chat; as Claude Code it
 		// stays, since the gateway sends Claude Code's on Messages alone.
-		apis := p.APIs(model)
+		apis := p.APIs(vendor)
 		for _, next := range protos {
 			if next == proto || !(apis == nil && !p.NamedOnlyOn(next) || slices.Contains(apis, next)) {
 				continue
@@ -772,7 +789,7 @@ func (p Provider) testOne(ctx context.Context, model string) Result {
 			if !ok {
 				continue
 			}
-			if n := q.testOn(ctx, client, next, model, UpstreamName(p, model)); n.OK || !n.otherAPI {
+			if n := q.testOn(ctx, client, next, model, UpstreamName(p, vendor)); n.OK || !n.otherAPI {
 				return n
 			}
 		}
