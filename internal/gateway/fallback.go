@@ -2545,6 +2545,13 @@ func retryable(status int, body []byte) bool {
 		// 6,467 points and the empty one was never rested (#4095,
 		// mycf_711)
 		return true
+	case status >= 400 && status < 500 && suspensionWords.Match(body):
+		// the account suspended, in a wording creditWords misses
+		// (SCNet's 431 "Account Suspension", #9468): the account's
+		// fault, not the request's, so the group's next member is
+		// asked. Not a blanket 431: a proxy's own, for the request's
+		// headers, says nothing of an account and stays where it was
+		return true
 	case status >= 400 && status < 500 && claudeOffWords.Match(body):
 		// the account turned off (its organization disabled, on hold):
 		// nothing about the request, which another member may serve. A

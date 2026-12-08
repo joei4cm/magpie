@@ -381,6 +381,14 @@ const allowanceSpent = `(?:used|exhausted|exceeded|reached|spent|run out of)\b[^
 var (
 	// creditWords: the account or key has no money left.
 	creditWords = lazyre.New(`(?i)insufficient.?(balance|credit|fund)|balance|credit|billing|payment|arrear|overdue|suspended|余额|欠费|充值|账户.*(不足|停)`)
+	// suspensionWords: the vendor suspended the account, and said the
+	// noun rather than the participle creditWords has ("suspended"):
+	// SCNet answered a working key's next request 431 "Account
+	// Suspension", which matched nothing and ended the group at
+	// tries=1 with four candidates ready (#9468). A bare 431 — a
+	// proxy's own for the request's headers — is still the request's
+	// fault alone, and stays so.
+	suspensionWords = lazyre.New(`(?i)suspension`)
 	// brokeWords: a 429 that says the balance itself is spent, as Zhipu
 	// answers a GLM Coding Plan's key at the pay-as-you-go endpoint (1113
 	// "余额不足或无可用资源包，请充值") — out of credit, not a rate limit;
