@@ -43,16 +43,16 @@ func trayUsageEvery() time.Duration {
 func trayCardID(q provider.SubscriptionQuota) string { return provider.QuotaCardID(q) }
 
 // trayWindows are the windows a card's text shows: those that stop the
-// account (not on-demand spending, nor one that counts a single model's
-// use), the shortest first where the vendor says how long they run. A card
-// with none of those shows what it has in their place (trayShared, then
-// trayModels): Antigravity reports only its pools, which routing sets
-// aside, and its models' own windows, and its card was left out of the
-// menu bar for that though ticked (nivekxft on X).
+// account (not on-demand spending, a wallet's balance, nor one that counts
+// a single model's use), the shortest first where the vendor says how long
+// they run. A card with none of those shows what it has in their place
+// (trayShared, then trayModels): Antigravity reports only its pools, which
+// routing sets aside, and its models' own windows, and its card was left out
+// of the menu bar for that though ticked (nivekxft on X).
 func trayWindows(q provider.SubscriptionQuota) []provider.QuotaWindow {
 	var ws []provider.QuotaWindow
 	for _, w := range q.Windows {
-		if !w.Aside && w.Model == "" {
+		if !w.Aside && w.Model == "" && w.Balance == nil {
 			ws = append(ws, w)
 		}
 	}
@@ -307,7 +307,7 @@ func trayCardText(lang string, q provider.SubscriptionQuota, now time.Time, left
 		return "", q.Name + ": " + q.Error
 	}
 	ws := trayWindows(q)
-	if len(ws) == 0 {
+	if len(ws) == 0 && !slices.ContainsFunc(q.Windows, func(w provider.QuotaWindow) bool { return w.Balance != nil }) {
 		if q.Balance == "" {
 			return "", ""
 		}

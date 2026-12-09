@@ -44,7 +44,10 @@ func TestTrayTipSaysWalletInItsOwnWords(t *testing.T) {
 		{Name: "积分", Balance: &left, BalanceText: "10,996"},
 	}}
 	for _, lang := range []string{"en", "zh"} {
-		_, tip := trayCardText(lang, q, now, false, false, nil)
+		label, tip := trayCardText(lang, q, now, false, false, nil)
+		if label != "" || strings.Contains(label, "%") {
+			t.Errorf("%s label: %q", lang, label)
+		}
 		if !strings.Contains(tip, "\n积分 10,996") || strings.Contains(tip, "left") || strings.Contains(tip, "剩余") {
 			t.Errorf("%s tip: %q", lang, tip)
 		}
