@@ -7950,7 +7950,7 @@ function savedProxyButton(ref, onPick) {
   };
   return b;
 }
-function proxyPicker() {
+function proxyPicker(p) {
   const box = el("div", "stack proxy-pick");
   const hint = el("div", "hint", t(PROXY_HINT[draft.proxyMode || ""]));
   const addr = input(draft.proxyURL || "", "http://127.0.0.1:7890");
@@ -7980,7 +7980,7 @@ function proxyPicker() {
   row.append(seg, addr, saved);
   box.append(row, login, hint);
   // its Test is in proxies.js (IcyLiqu1d on X)
-  (!prefs || savedProxyList().length) && import("./proxies.js").then(() => proxyPickTest(box, saved, hint), () => {});
+  (!prefs || savedProxyList().length) && import("./proxies.js").then(() => proxyPickTest(box, saved, hint, p), () => {});
   return box;
 }
 
@@ -9920,7 +9920,7 @@ function drawEditor(p, presetID) {
     if (p.carriesCompaction) advIn.append(...nativeCompactionField(() => true)[0]);
     advIn.append(...field(t("Fallback"), renderFallback(p), fallbackHint(p)));
     const proxies = el("div", "stack");
-    proxies.append(proxyPicker());
+    proxies.append(proxyPicker(p));
     const perAccount = subOf(a.agent) ? accountProxyPicker(a, p) : null;
     if (perAccount) proxies.append(perAccount);
     advIn.append(...field(t("Proxy"), proxies));
@@ -10193,7 +10193,7 @@ function drawEditor(p, presetID) {
   passIn.oninput = () => { draft.passHeaders = passIn.value; };
   advIn.append(...field(t("Request headers to pass"), passIn, t("Headers of the agent's request passed on as sent, separated by commas. The agent's value stands over a header above. Keys, cookies and the connection's own never are.")));
   const proxies = el("div", "stack");
-  proxies.append(proxyPicker());
+  proxies.append(proxyPicker(p));
   const perKey = keyProxyPicker(p);
   if (perKey) proxies.append(perKey);
   advIn.append(...field(t("Proxy"), proxies));

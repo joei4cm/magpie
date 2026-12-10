@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptrace"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -98,10 +100,47 @@ func (o proxyTestJSON) failed(err error) proxyTestJSON {
 // proxyTestClient makes the check's request; a test swaps its own.
 var proxyTestClient = http.DefaultClient
 
+// proxyTestKey keeps a provider's check beside, not in place of, the saved
+// proxy's own trace-only check. Agent and Site can change the subscription
+// hosts asked; Provider and Account keep one provider's result from another's.
+type proxyTestKey struct {
+	ID       string
+	Provider string
+	Account  string
+	Agent    string
+	Site     string
+	Hosts    string
+}
+
 var (
 	proxyTestsMu sync.Mutex
-	proxyTests   = map[string]proxyTestJSON{}
+	proxyTests   = map[proxyTestKey]proxyTestJSON{}
 )
+
+func proxyTestKeyFor(id string, in proxyIn, hosts []string) proxyTestKey {
+	hosts = slices.Clone(hosts)
+	slices.Sort(hosts)
+	hosts = slices.Compact(hosts)
+	return proxyTestKey{
+		ID:       id,
+		Provider: strings.TrimSpace(in.Provider),
+		Account:  strings.TrimSpace(in.Account),
+		Agent:    strings.TrimSpace(in.Agent),
+		Site:     strings.TrimSpace(in.Site),
+		Hosts:    strings.Join(hosts, "\n"),
+	}
+}
+
+// forgetProxyTests drops every context's result for one saved proxy.
+func forgetProxyTests(id string) {
+	proxyTestsMu.Lock()
+	defer proxyTestsMu.Unlock()
+	for k := range proxyTests {
+		if k.ID == id {
+			delete(proxyTests, k)
+		}
+	}
+}
 
 func savedProxies() []savedProxyJSON {
 	cur := settings.Load()
@@ -135,7 +174,7 @@ func savedProxies() []savedProxyJSON {
 				row.Uses = append(row.Uses, proxyUseJSON{Where: "group", Group: g.ID})
 			}
 		}
-		if c, ok := proxyTests[p.ID]; ok {
+		if c, ok := proxyTests[proxyTestKey{ID: p.ID}]; ok {
 			c := c
 			row.Check = &c
 		}
@@ -159,8 +198,17 @@ type proxyIn struct {
 	// Choice is a proxy as a sign-in or a provider picks it, tested in
 	// place of a saved or typed one (testChoice)
 	Choice *string `json:"choice"`
+	// Provider and Account are the provider editor's context. Provider is
+	// its saved id; Account is the signed-in user, when it has one.
+	Provider string `json:"provider"`
+	Account  string `json:"account"`
+	// URLs are the base URLs in the editor now, including one not saved
+	// yet. Only their HTTP(S) hosts are asked; secrets in a URL are kept
+	// out of the check and its cache key.
+	URLs []string `json:"urls"`
 	// Agent and Site are the sign-in a Choice is tested for: the hosts
-	// it reaches are asked through the choice too (provider.SignInHosts)
+	// it reaches are asked through the choice too (provider.SignInHosts).
+	// A provider editor sends them for a subscription's vendor hosts.
 	Agent string `json:"agent"`
 	Site  string `json:"site"`
 	// Members makes it a failover group of these saved proxies, in
@@ -263,9 +311,7 @@ func handleProxySave(rw http.ResponseWriter, r *http.Request) {
 	netproxy.CloseSSH(p.ID) // its tunnel logs in again, as saved
 	provider.ProxyEdited()  // Claude Code's env holds an address, not the name
 	// what it was checked as no longer says anything about it
-	proxyTestsMu.Lock()
-	delete(proxyTests, p.ID)
-	proxyTestsMu.Unlock()
+	forgetProxyTests(p.ID)
 	rw.Header().Set("X-Magpie-Proxy", p.ID) // the page tests what it saved
 	writeJSON(rw, settingsState())
 }
@@ -334,14 +380,150 @@ func handleProxyDelete(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	netproxy.CloseSSH(in.ID)
-	proxyTestsMu.Lock()
-	delete(proxyTests, in.ID)
-	proxyTestsMu.Unlock()
+	forgetProxyTests(in.ID)
 	writeJSON(rw, settingsState())
 }
 
+// proxyURLHost is the host[:port] of an HTTP(S) URL, without userinfo or
+// path. A plugin's plugin:// URL, or anything else, has no network host.
+func proxyURLHost(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil {
+		return ""
+	}
+	return proxyHostPort(u.Hostname(), u.Port())
+}
+
+func proxyBareHost(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	if strings.Contains(raw, "://") {
+		return proxyURLHost(raw)
+	}
+	u, err := url.Parse("https://" + raw)
+	if err != nil || u.Hostname() == "" || u.User != nil {
+		return ""
+	}
+	return proxyHostPort(u.Hostname(), u.Port())
+}
+
+func proxyHostPort(host, port string) string {
+	host = strings.ToLower(strings.TrimSpace(host))
+	if host == "" {
+		return ""
+	}
+	if port != "" {
+		return net.JoinHostPort(host, port)
+	}
+	if strings.Contains(host, ":") {
+		return "[" + host + "]"
+	}
+	return host
+}
+
+// copilotProxySite finds an enterprise's GHE.com host in Copilot's API
+// host, so SignInHosts asks its token host as well as its API host.
+func copilotProxySite(host string) string {
+	h := proxyBareHost(host)
+	if h == "" {
+		return ""
+	}
+	if v, _, err := net.SplitHostPort(h); err == nil {
+		h = v
+	}
+	h = strings.Trim(h, "[]")
+	h = strings.TrimSuffix(h, ".")
+	for _, prefix := range []string{"copilot-api.", "api."} {
+		if strings.HasPrefix(h, prefix) {
+			h = strings.TrimPrefix(h, prefix)
+			break
+		}
+	}
+	if !strings.HasSuffix(h, ".ghe.com") {
+		return ""
+	}
+	if site, err := provider.CopilotHost(h); err == nil {
+		return site
+	}
+	return ""
+}
+
+// proxyProviderHosts are the network hosts the editor's provider needs:
+// the base URLs in the draft (or the saved provider when none were sent),
+// a plugin's real vendor host, and a subscription's sign-in hosts.
+func proxyProviderHosts(in proxyIn) ([]string, error) {
+	var hosts []string
+	add := func(h string) {
+		if h != "" && !slices.Contains(hosts, h) {
+			hosts = append(hosts, h)
+		}
+	}
+	var p *provider.Provider
+	if id := strings.TrimSpace(in.Provider); id != "" {
+		var err error
+		p, err = provider.Find(id)
+		if err != nil && len(in.URLs) == 0 {
+			return nil, err
+		}
+	}
+	if len(in.URLs) > 0 {
+		for _, raw := range in.URLs {
+			add(proxyURLHost(raw))
+		}
+	} else if p != nil {
+		for _, pr := range p.Speaks() {
+			add(proxyURLHost(p.Base(pr)))
+		}
+		add(proxyURLHost(p.Decide))
+	}
+	agent, site := strings.TrimSpace(in.Agent), strings.TrimSpace(in.Site)
+	if p != nil {
+		if p.IsPlugin() {
+			add(proxyURLHost(p.PluginAPI()))
+			if h := proxyBareHost(p.VendorHost()); h != "" && !strings.EqualFold(h, p.ID) && !strings.EqualFold(h, p.PluginProvider()) {
+				add(h)
+			}
+			if agent == "" || agent == "plugin" || agent == p.ID {
+				agent = p.PluginProvider()
+			}
+		} else {
+			if len(in.URLs) == 0 {
+				add(proxyBareHost(p.VendorHost()))
+			}
+			if agent == "" && p.Account != nil {
+				agent = p.Account.Agent
+			}
+		}
+		if agent == "copilot" && site == "" {
+			site = copilotProxySite(p.Host())
+		}
+	}
+	for _, h := range provider.SignInHosts(agent, site) {
+		add(proxyBareHost(h))
+	}
+	return hosts, nil
+}
+
+// providerProxyFailure says a host the provider needs, rather than the
+// sign-in wording testChoice uses for a sign-in sheet's own Test.
+func providerProxyFailure(out proxyTestJSON, choice string) proxyTestJSON {
+	if out.OK || out.Host == "" {
+		return out
+	}
+	if name := provider.ProxyNamed(choice); name != "" && !out.Direct {
+		out.Why, out.Addr = "{addr} won't carry connections to {host}, which this provider needs: it may block that site, or need a login", name
+	} else {
+		out.Why = "This computer can't reach {host}, which this provider needs"
+	}
+	return out
+}
+
 // handleProxyTest asks the trace page through one saved proxy (by id), or
-// through one being typed (its address and login, unsaved).
+// through one being typed (its address and login, unsaved). A provider
+// editor's saved-proxy Test also asks the provider's hosts; the saved
+// proxy's own Settings Test stays trace-only.
 func handleProxyTest(rw http.ResponseWriter, r *http.Request) {
 	var in proxyIn
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
@@ -350,6 +532,11 @@ func handleProxyTest(rw http.ResponseWriter, r *http.Request) {
 	}
 	if in.Choice != nil {
 		writeJSON(rw, testChoice(r.Context(), strings.TrimSpace(*in.Choice), provider.SignInHosts(in.Agent, in.Site)...))
+		return
+	}
+	hosts, err := proxyProviderHosts(in)
+	if err != nil {
+		fail(rw, err)
 		return
 	}
 	cur := settings.Load().Proxies
@@ -373,7 +560,14 @@ func handleProxyTest(rw http.ResponseWriter, r *http.Request) {
 	}
 	saved := strings.TrimSpace(in.ID) != "" && strings.TrimSpace(in.URL) == ""
 	var out proxyTestJSON
-	if p.IsGroup() {
+	if len(hosts) > 0 {
+		if !saved {
+			fail(rw, errors.New("a provider's proxy Test needs a saved proxy"))
+			return
+		}
+		choice := settings.ProxyRef(p.ID)
+		out = providerProxyFailure(testChoice(r.Context(), choice, hosts...), choice)
+	} else if p.IsGroup() {
 		out = testProxy(r.Context(), settings.ProxyRef(p.ID))
 	} else if p.IsSSH() {
 		out = testSSH(r.Context(), p, saved)
@@ -390,9 +584,9 @@ func handleProxyTest(rw http.ResponseWriter, r *http.Request) {
 		}
 		out = testProxy(r.Context(), addr)
 	}
-	if in.ID != "" && strings.TrimSpace(in.URL) == "" {
+	if saved {
 		proxyTestsMu.Lock()
-		proxyTests[p.ID] = out
+		proxyTests[proxyTestKeyFor(p.ID, in, hosts)] = out
 		proxyTestsMu.Unlock()
 	}
 	writeJSON(rw, out)

@@ -35,8 +35,8 @@ function serve(lang, posts) {
     if (url.pathname === "/api/providers") return json(providers);
     if (url.pathname === "/api/groups") return json({ groups: [] });
     if (url.pathname === "/api/proxies/test") {
-      const { id } = req.postDataJSON();
-      posts.push({ test: id });
+      const { id, provider, account, agent, site, urls } = req.postDataJSON();
+      posts.push({ test: id, ...(provider ? { provider } : {}), ...(account ? { account } : {}), ...(agent ? { agent } : {}), ...(site ? { site } : {}), ...(urls ? { urls } : {}) });
       return json(id === "px1" ? { ok: true, ms: 42, ip: "203.0.113.9", loc: "JP", at: 1 } : { ok: false, error: "connect: connection refused", at: 1 });
     }
     if (url.pathname.startsWith("/api/")) return json({});
@@ -82,7 +82,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await test.click();
         const ok = (await tr("Reachable, {ms} ms", { ms: 42 })) + " · " + japan[lang];
         await page.waitForFunction(([s]) => document.querySelector(".editor .proxy-pick .hint")?.textContent === s, [ok]);
-        assert.deepEqual(posts, [{ test: "px1" }]);
+        assert.deepEqual(posts, [{ test: "px1", provider: "relay", urls: ["https://relay.example.com/v1"] }]);
         assert.equal(await hint.evaluate((e) => e.classList.contains("err")), false);
         assert.equal(await test.isDisabled(), false);
 
@@ -93,7 +93,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await test.click();
         const bad = await tr("Unreachable: {error}", { error: "connect: connection refused" });
         await page.waitForFunction(([s]) => document.querySelector(".editor .proxy-pick .hint")?.textContent === s, [bad]);
-        assert.deepEqual(posts.at(-1), { test: "px2" });
+        assert.deepEqual(posts.at(-1), { test: "px2", provider: "relay", urls: ["https://relay.example.com/v1"] });
         assert.equal(await hint.evaluate((e) => e.classList.contains("err")), true);
         assert.notEqual(await hint.evaluate((e) => getComputedStyle(e).color), grey, "a failure isn't the hint's grey");
 

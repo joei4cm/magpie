@@ -8,7 +8,18 @@
 // of the proxies it goes through, in order, and "" (in that order) or
 // "latency" (the fastest first)
 let proxyForm = null;
-const proxyChecks = {}; // id -> { busy, out }
+const proxyChecks = {}; // proxy + provider context -> { busy, out }
+const proxyURLHost = (raw) => {
+  try {
+    const u = new URL(String(raw || "").trim());
+    return (u.protocol === "http:" || u.protocol === "https:") && u.hostname ? u.host.toLowerCase() : "";
+  } catch { return ""; }
+};
+// Settings' trace-only check and a provider editor's check share a proxy,
+// never a result. The draft's endpoint hosts are part of the key too, so an
+// edited base URL cannot show the old one's answer.
+const proxyCheckKey = (id, context = {}) => JSON.stringify([id, context.provider || "", context.account || "", context.agent || "", context.site || "",
+  [...new Set((context.urls || []).map(proxyURLHost).filter(Boolean))].sort()]);
 const isSSH = (url) => /^ssh:\/\//i.test(url || "");
 const bareSSH = (url) => (url || "").replace(/^ssh:\/\//i, "");
 // the saved proxies a failover group can hold: any but a group
@@ -35,13 +46,18 @@ function proxyCheckLine(out) {
 }
 window.proxyCheckLine = proxyCheckLine; // a sign-in's Test (signsheets.js)
 // testSavedProxy asks the server to test one saved proxy, only when a
-// Test (or a Save) is clicked; then draws with what it found
-function testSavedProxy(id, draw = renderSettings) {
-  proxyChecks[id] = { busy: true };
+// Test (or a Save) is clicked; then draws with what it found. A provider
+// editor passes its context so the provider's hosts are asked too.
+function testSavedProxy(id, draw = renderSettings, context = {}) {
+  const key = proxyCheckKey(id, context);
+  proxyChecks[key] = { busy: true };
   draw();
-  return api("proxies/test", { id })
-    .then((o) => { proxyChecks[id] = { out: o }; })
-    .catch((e) => { proxyChecks[id] = { out: { ok: false, error: t(e.message) } }; })
+  const body = { id };
+  for (const k of ["provider", "account", "agent", "site"]) if (context[k]) body[k] = context[k];
+  if (context.urls?.length) body.urls = context.urls;
+  return api("proxies/test", body)
+    .then((o) => { proxyChecks[key] = { out: o }; })
+    .catch((e) => { proxyChecks[key] = { out: { ok: false, error: t(e.message) } }; })
     .finally(draw);
 }
 // proxyPickTest: the provider editor's Test beside its saved proxy. What
@@ -49,14 +65,19 @@ function testSavedProxy(id, draw = renderSettings) {
 // proxy is chosen. An editor opened before Settings was read draws its
 // picker again once the saved proxies are in, their names and Saved mode
 // with them.
-window.proxyPickTest = function (box, saved, hint) {
-  if (!prefs) return void loadSettings().then(() => box.isConnected && savedProxyList().length && box.replaceWith(proxyPicker()), () => {});
+window.proxyPickTest = function (box, saved, hint, p) {
+  if (!prefs) return void loadSettings().then(() => box.isConnected && savedProxyList().length && box.replaceWith(proxyPicker(p)), () => {});
   if (!savedProxyList().length || saved.nextElementSibling?.classList.contains("proxy-test")) return;
   const test = el("button", "text proxy-test", t("Test"));
   test.type = "button";
   let ref = "";
+  const context = () => {
+    const a = p?.account || {};
+    return { provider: p?.id || draft?.id || "", account: a.user || "", agent: a.builtin || a.agent || "", site: a.site || "",
+      urls: [draft?.chat, draft?.responses, draft?.anthropic, draft?.gemini, draft?.decide].filter(Boolean) };
+  };
   const draw = () => {
-    const chk = proxyChecks[ref.slice(1)];
+    const chk = proxyChecks[proxyCheckKey(ref.slice(1), context())];
     test.disabled = !!chk?.busy;
     test.textContent = chk?.busy ? t("Testing…") : t("Test");
     if (!chk?.out || draft?.proxyMode !== "saved" || draft.proxyRef !== ref) return;
@@ -65,7 +86,7 @@ window.proxyPickTest = function (box, saved, hint) {
   };
   test.onclick = () => {
     ref = draft?.proxyRef || "";
-    if (ref) testSavedProxy(ref.slice(1), draw);
+    if (ref) testSavedProxy(ref.slice(1), draw, context());
   };
   // another proxy chosen (the button's name) or another mode (its
   // hidden) puts the hint back
@@ -92,7 +113,7 @@ window.renderSavedProxies = function (s) {
     const who = el("div", "who");
     const sub = el("div", "sub");
     who.append(el("div", "name", p.name), sub);
-    const chk = proxyChecks[p.id];
+    const chk = proxyChecks[proxyCheckKey(p.id)];
     const out = chk?.out || p.check;
     const group = !!p.members?.length;
     const ssh = !group && isSSH(p.url);
