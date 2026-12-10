@@ -13,6 +13,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tidwall/gjson"
+
 	"github.com/yetone/magpie/internal/desktopdir"
 	"github.com/yetone/magpie/internal/edit"
 	"github.com/yetone/magpie/internal/provider"
@@ -414,13 +416,13 @@ func (a *Agent) appReads() (files []string, reads func() string) {
 				}
 				prof, _ := edit.Read(p.prof)
 				b.WriteString(mode + "\n" + id + "\n")
-				b.Write(prof)
+				b.Write(desktopProfileRead(prof))
 				b.WriteString("\n")
 				// a profile of the user's for magpie's gateway, applied
 				// instead of magpie's (desktopKeyApplied)
 				if f := desktopAppliedGateway(p); f != "" {
 					theirs, _ := edit.Read(f)
-					b.Write(theirs)
+					b.Write(desktopProfileRead(theirs))
 					b.WriteString("\n")
 				}
 			}
@@ -444,6 +446,31 @@ func (a *Agent) appReads() (files []string, reads func() string) {
 		return []string{a.Path}, func() string { return woxPart(a.Path) }
 	}
 	return nil, nil
+}
+
+// desktopOpenForRestart is the value Desktop reads at inferenceGatewayApiKey.
+// A var so the regression tests can stand in for a machine's DPAPI.
+var desktopOpenForRestart = desktopOpen
+
+// desktopProfileRead normalizes Desktop's gateway key before appReads hashes
+// the profile. Desktop seals the same key afresh at each start, and those
+// ciphertexts are not a settings change. A key magpie can open contributes
+// its plaintext; one it cannot contributes a fixed placeholder, leaving
+// every other byte of the profile in the digest (#4848).
+func desktopProfileRead(prof []byte) []byte {
+	r := gjson.GetBytes(prof, "inferenceGatewayApiKey")
+	if !r.Exists() || r.Type != gjson.String {
+		return prof
+	}
+	open, known := desktopOpenForRestart("inferenceGatewayApiKey", r.String())
+	if !known {
+		open = "__sealed_unknown__"
+	}
+	out, err := edit.PatchJSON(prof, []edit.KV{{Path: "inferenceGatewayApiKey", Value: open}}, nil)
+	if err != nil {
+		return prof
+	}
+	return out
 }
 
 // desktopSetsHere are Claude Desktop's folders on this computer.
