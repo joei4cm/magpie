@@ -181,6 +181,37 @@ func TestTextQuotaCell(t *testing.T) {
 	}
 }
 
+// A wallet window tells its balance, never a share: its Used is no reading,
+// so the meter said "0% used" or "100% left" (#9605).
+func TestWalletQuotaCell(t *testing.T) {
+	left := 10996.0
+	for _, tc := range []struct {
+		name string
+		w    provider.QuotaWindow
+		want string
+	}{
+		{
+			name: "plugin words",
+			w:    provider.QuotaWindow{Name: "积分", Balance: &left, BalanceText: "10,996"},
+			want: "积分 10,996",
+		},
+		{
+			name: "formatted balance",
+			w:    provider.QuotaWindow{Name: "Wallet", Balance: &left, Unit: "积分"},
+			want: "Wallet 10,996 积分 left",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, left := range []bool{false, true} {
+				got := quotaCell(tc.w, left, time.Now())
+				if !strings.Contains(got, tc.want) || strings.ContainsAny(got, "%█░") {
+					t.Errorf("left=%v: %q, want %q with no meter or share", left, got, tc.want)
+				}
+			}
+		})
+	}
+}
+
 // plugins#1923: a kept window that has reset since its reading reads as
 // not read since, with no meter and no share, where its used 0 read
 // "100% left"
